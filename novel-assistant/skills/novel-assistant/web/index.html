@@ -5,7 +5,7 @@
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
 <select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select>
 <button id="drafts">草稿箱</button><button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
-<main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div id="list"></div></nav>
+<main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><button id="volumes">整理分卷</button><div id="list"></div></nav>
 <article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
 <section id="era-report" aria-live="polite" hidden></section>
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
@@ -34,10 +34,17 @@
 <section class="present"><strong>当前稿</strong><pre id="current"></pre></section>
 </div>
 <form method="dialog"><button>关闭</button><button value="restore" class="primary">恢复此版本</button></form></dialog>
+<dialog id="volume-panel" aria-labelledby="volume-title">
+<div class="style-head"><h2 id="volume-title">整理分卷</h2><span>按起始章自动排序</span><button id="volume-close">取消</button></div>
+<p>每卷从指定章节开始，到下一卷之前结束。移除分卷只调整目录分组，正文和章号保持原样。</p>
+<div id="volume-rows"></div><p role="status" id="volume-info"></p>
+<div class="voice-row"><button id="volume-add">添加一卷</button><button id="volume-save" class="primary">保存分卷</button></div>
+</dialog>
 <dialog id="export-panel" aria-labelledby="export-title">
 <div class="style-head"><h2 id="export-title">批量导出</h2><span>UTF-8 文本</span><button id="export-close">关闭</button></div>
 <p>仅导出已保存版本的正文。草稿、笔记和设定保留在作品里。每次生成新目录。</p>
 <form id="export-form" class="pack-controls">
+<select id="export-volume" aria-label="按卷选择范围" hidden></select>
 <label>从第 <input id="export-first" type="number" min="1" required> 章</label>
 <label>到第 <input id="export-last" type="number" min="1" required> 章</label>
 <select id="export-mode" aria-label="导出方式"><option value="single">合并成一个 TXT</option><option value="split">每章一个 TXT</option></select>

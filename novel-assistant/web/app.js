@@ -464,6 +464,70 @@ function compareVersion(old, id) {
   markChanges(previous,current)
   el('old').scrollTop = el('current').scrollTop = 0
 }
+function chapterGroups() {
+  const starts = new Map(page.volumes.map(v => [v.first,v.title]))
+  const groups = []
+  for (const chapter of page.chapters) {
+    if (!groups.length || starts.has(chapter.n)) groups.push({title:starts.get(chapter.n) || '未分卷',chapters:[]})
+    groups.at(-1).chapters.push(chapter)
+  }
+  return groups
+}
+function renderChapters() {
+  const list = el('list')
+  list.replaceChildren()
+  list.classList.toggle('grouped',!!page.volumes.length)
+  for (const group of chapterGroups()) {
+    let container = list
+    if (page.volumes.length) {
+      container = node('details','')
+      container.append(node('summary',group.title + ' · ' + group.chapters.length + ' 章'))
+      container.open = group.chapters.some(c => c.n === page.number) || group.chapters.at(-1).n === page.number-1 && !page.revision
+      list.append(container)
+    }
+    for (const c of group.chapters) {
+      const heading = c.heading.split('\n')[0].replace(/^#*\s*第[0-9零〇一二两三四五六七八九十百千万]+章[\s_]*/, '')
+      const button = node('button', '第' + c.n + '章　' + heading)
+      button.classList.toggle('active', c.n === page.number)
+      button.onclick = () => openChapter(c.n)
+      container.append(button)
+    }
+  }
+}
+function volumeRow(first, title='') {
+  const row = node('div',''), start = node('input',''), name = node('input',''), remove = node('button','移除')
+  start.type = 'number'
+  start.min = 1
+  start.value = first ?? ''
+  start.placeholder = '起始章号'
+  start.setAttribute('aria-label','起始章号')
+  name.placeholder = '卷名，例如 雾港来信'
+  name.setAttribute('aria-label','卷名')
+  name.value = title
+  remove.onclick = () => row.remove()
+  row.append(start,name,remove)
+  el('volume-rows').append(row)
+}
+el('volumes').onclick = () => run(async () => {
+  if (!page.chapters.length) return put('notice','保存第一章后即可整理分卷。')
+  page.volumes = (await api('volumes')).volumes
+  renderChapters()
+  el('volume-rows').replaceChildren()
+  for (const v of page.volumes) volumeRow(v.first,v.title)
+  if (!page.volumes.length) volumeRow(page.chapters[0].n)
+  put('volume-info','')
+  el('volume-panel').showModal()
+})
+el('volume-add').onclick = () => volumeRow()
+el('volume-close').onclick = () => el('volume-panel').close()
+el('volume-save').onclick = () => run(async () => {
+  const volumes = [...el('volume-rows').children].map(row => ({first:row.children[0].valueAsNumber,title:row.children[1].value}))
+  try {
+    page.volumes = (await api('save_volumes',{before:page.volumes,volumes})).volumes
+    renderChapters()
+    el('volume-panel').close()
+  } catch (error) { put('volume-info',error.message) }
+})
 function render(data) {
   if (!page) setTheme(data.theme)
   clearEra()
@@ -501,13 +565,7 @@ function render(data) {
     link.onclick = () => openChapter(item.chapter)
     el('reminders').append(link)
   }
-  for (const c of data.chapters) {
-    const heading = c.heading.split('\n')[0].replace(/^#*\s*第\d+章[\s_]*/, '')
-    const button = node('button', '第' + c.n + '章　' + heading)
-    button.classList.toggle('active', c.n === data.number)
-    button.onclick = () => openChapter(c.n)
-    el('list').append(button)
-  }
+  renderChapters()
   for (const [pair, label] of Object.entries(data.state.关系)) {
     const [a,b] = pair.split('/')
     const edge = node('div','')
@@ -843,6 +901,16 @@ el('check').onclick = () => run(async () => {
 })
 el('book-export').onclick = () => {
   if (!page.chapters.length) return put('notice','请先保存至少一章正文。')
+  const select = el('export-volume'), groups = chapterGroups()
+  select.hidden = !page.volumes.length
+  select.replaceChildren(new Option('全书','all'), ...groups.map((g,i) => new Option(g.title,String(i))), new Option('自选范围','custom'))
+  select.onchange = () => {
+    if (select.value === 'custom') return
+    const chapters = select.value === 'all' ? page.chapters : groups[Number(select.value)].chapters
+    el('export-first').value = chapters[0].n
+    el('export-last').value = chapters.at(-1).n
+  }
+  el('export-first').oninput = el('export-last').oninput = () => { select.value = 'custom' }
   el('export-first').value = page.chapters[0].n
   el('export-last').value = page.chapters.at(-1).n
   put('export-result',dirty ? '本章有未保存的修改，此次仅导出正式稿。' : '')

@@ -65,6 +65,26 @@ class ReliabilityTest(unittest.TestCase):
                 dispatch(self.book, dict(req, **values))
         self.assertEqual(len(list((self.book / '导出').iterdir())), 3)
 
+    def test_volumes_are_reversible_and_backed_up(self):
+        from archives import backup, recover
+        self.write('渡船。')
+        dispatch(self.book, dict(op='save', n=2, body='码头。', facts={}, revision=0))
+        req = dict(op='save_volumes', n=2, before=[], volumes=[dict(first=2, title='夜航'), dict(first=1, title='渡口')])
+        expected = req['volumes'][::-1]
+        self.assertEqual(dispatch(self.book, req)['volumes'], expected)
+        with self.assertRaises(ValueError):
+            dispatch(self.book, dict(req, volumes=[]))
+        for first in (True, 0, 3, 1):
+            with self.assertRaises(ValueError):
+                dispatch(self.book, dict(req, before=expected, volumes=[expected[0],dict(first=first,title='归航')]))
+        self.assertEqual(dispatch(self.book, dict(op='load'))['volumes'], expected)
+        copy = self.book.parent / '恢复'
+        recover(Path(backup(self.book)), copy)
+        self.assertEqual(dispatch(copy, dict(op='load'))['volumes'], expected)
+        self.assertEqual(dispatch(self.book, dict(req, before=expected, volumes=[]))['volumes'], [])
+        self.assertEqual(len(memory.history(self.book, 1)), 1)
+        self.assertEqual(self.body.read_text(encoding='utf8'), '渡船。')
+
     def test_failed_creation_leaves_no_chapter(self):
         self.note.write_text('手写笔记', encoding='utf8')
         with self.assertRaises(ValueError):

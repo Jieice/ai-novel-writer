@@ -164,3 +164,11 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #export-form{justify-content:flex-start;gap:12px}#export-form input{width:6em}
 #export-form input,#export-form select{font:inherit;background:var(--paper);color:var(--ink);border:1px solid var(--edge);border-radius:6px;padding:8px}
 #export-result{color:var(--sea);user-select:all}
+
+#volumes{width:100%;margin:0 0 12px;color:var(--sea)}#new{margin-bottom:6px}
+#list summary{color:var(--sea);font-weight:600;overflow-wrap:anywhere;padding:7px 0;border-bottom:1px solid var(--line)}
+#volume-panel{width:min(630px,95vw)}#volume-rows{max-height:48dvh;overflow:auto}
+#volume-rows div{display:grid;grid-template-columns:minmax(5em,1fr) minmax(0,3fr) auto;gap:6px;margin:8px 0}
+#volume-rows input{min-width:0;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--edge);padding:7px;border-radius:6px}
+#volume-info{color:var(--error)}#export-volume{max-width:100%}
+@media(max-width:850px){nav{max-height:310px}#list.grouped{display:block}#list.grouped button{max-width:100%;width:100%}#volume-panel{padding:12px}#volume-rows button{padding:5px}}

@@ -78,8 +78,34 @@ def prepare_write(root, data, models):
     return models[model], packet
 
 
+def list_volumes(db):
+    db.execute('CREATE TABLE IF NOT EXISTS volumes (first INTEGER PRIMARY KEY, title TEXT NOT NULL)')
+    return [dict(r) for r in db.execute('SELECT first,title FROM volumes ORDER BY first')]
+
+
+def save_volumes(root, data):
+    with m.database(root) as db:
+        if list_volumes(db) != data['before']:
+            raise ValueError('其他窗口已调整分卷，请重新打开分卷设置')
+        starts = {row[0] for row in db.execute('SELECT n FROM current')}
+        volumes = data['volumes']
+        if not isinstance(volumes, list):
+            raise ValueError('分卷格式无效')
+        db.execute('DELETE FROM volumes')
+        for item in volumes:
+            first, title = item['first'], item['title']
+            if type(first) is not int or first not in starts:
+                raise ValueError('每一卷都要从已保存的章节开始，起始章不能重复')
+            if not isinstance(title, str) or not title.strip() or len(title.splitlines()) != 1:
+                raise ValueError('请输入单行卷名')
+            starts.remove(first)
+            db.execute('INSERT INTO volumes VALUES(?,?)', (first, title.strip()))
+        return dict(volumes=list_volumes(db))
+
+
 def load(root, n):
     with m.database(root) as db:
+        volumes = list_volumes(db)
         chapters = [dict(r) for r in db.execute(
             'SELECT n,id,length(body) AS size,substr(body,1,60) AS heading FROM current ORDER BY n')]
         latest = chapters[-1]['n'] if chapters else 0
@@ -90,7 +116,7 @@ def load(root, n):
         report = m.replay(db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n,)), writing=n)
     with lexicon.storage() as db:
         year = lexicon.story(db, str(root.resolve()), n)['year']
-    return dict(year=year, title=root.name, chapters=chapters, number=n, history=m.history(root, n),
+    return dict(year=year, title=root.name, volumes=volumes, chapters=chapters, number=n, history=m.history(root, n),
                 revision=row['id'] if row else 0, body=row['body'] if row else '',
                 facts=json.loads(row['facts']) if row else {}, **report)
 
@@ -117,6 +143,11 @@ def dispatch(root, data, models=None):
         return load(root, n)
     if op in ('drafts', 'draft_write', 'draft_read', 'draft_delete'):
         return drafts.manage(root, data)
+    if op == 'volumes':
+        with m.database(root) as db:
+            return dict(volumes=list_volumes(db))
+    if op == 'save_volumes':
+        return save_volumes(root, data)
     if op == 'theme':
         if data['theme'] not in ('day', 'night', 'sage'):
             raise ValueError('请选择已有主题')
