@@ -1,4 +1,5 @@
 import subprocess
+import os
 import sys
 import tempfile
 import unittest
@@ -22,7 +23,8 @@ class ProjectTest(unittest.TestCase):
     def check(self, n):
         return subprocess.run([sys.executable, str(SCRIPTS / 'rewrite_decider.py'),
                                '--project', str(self.root), '--chapter', str(n)],
-                              capture_output=True, encoding='utf8')
+                              capture_output=True, encoding='utf8',
+                              env={**os.environ, 'PYTHONUTF8': '1'})
 
     def test_missing(self):
         result = self.check(2)
