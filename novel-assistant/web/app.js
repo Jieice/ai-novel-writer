@@ -55,9 +55,36 @@ function count() {
 }
 let profiles = []
 const selectedProfile = name => profiles.find(p => p.name === name)
+const viewpoint = el('perspective')
+function showPerspective() {
+  const name = viewpoint.value
+  el('view-scope').hidden = !name
+  const list = el('known-list')
+  list.replaceChildren()
+  if (!name) return
+  const records = page.perspectives[name]
+  put('known-title', name + ' · 章前已知 ' + records.length + ' 项')
+  for (const {chapter, topic} of records) {
+    const source = node('button', '第' + chapter + '章 · ' + topic)
+    source.onclick = () => openChapter(chapter)
+    list.append(source)
+  }
+  if (!records.length) list.append(node('p','暂无已知事项。可在前文的「世界观」中登记人物认知。'))
+}
+viewpoint.onchange = () => {
+  pendingWrite = null
+  el('accept').disabled = true
+  el('preview').value = ''
+  el('known').open = !!viewpoint.value
+  el('auto-record').checked = false
+  put('write-status', '已切换视角，请核对本章正文和写作要求。')
+  showPerspective()
+  destination()
+}
 function destination() {
   const item = selectedProfile(el('model').value)
-  put('destination', item ? (item.ready ? '' : '需重新填写密钥 · ') + item.model + ' · 草稿与前文记忆将发送到 ' + item.url : '使用本地命令，数据去向取决于该命令。')
+  const scope = viewpoint.value ? '本章草稿与人物已知事项' : '草稿与前文记忆'
+  put('destination', item ? (item.ready ? '' : '需重新填写密钥 · ') + item.model + ' · ' + scope + '将发送到 ' + item.url : '使用本地命令，数据去向取决于该命令。')
 }
 el('model').onchange = () => {el('auto-record').checked = false; destination()}
 function showModels(data, selected = el('model').value) {
@@ -410,7 +437,7 @@ function previewStyle(apply) {
   styleAction(async () => {
     const body = el('body')
     const selection = el('mode').value === '润色' && body.value.slice(body.selectionStart,body.selectionEnd)
-    const result = await api('style_preview',{style:value,excerpt:selection || Array.from(body.value).slice(-500).join('')})
+    const result = await api('style_preview',{style:value,perspective:viewpoint.value,excerpt:selection || Array.from(body.value).slice(-500).join('')})
     if (!apply) return put('style-preview',result.text || '本次生成沿用原文，不附加口吻或词条。')
     updateStyle(result.text ? value : null)
     stylePanel.close()
@@ -543,7 +570,13 @@ function render(data) {
   resetSearch()
   el('whole').checked = false
   const models = data.models ?? page?.models ?? []
+  const previousView = viewpoint.selectedIndex < 0 ? null : viewpoint.value
   page = data
+  const names = Object.keys(data.perspectives)
+  viewpoint.replaceChildren(new Option('作者视角',''), ...names.map(name => new Option(name,name)))
+  if (names.includes(previousView)) viewpoint.value = previousView
+  else if (previousView !== '') viewpoint.selectedIndex = -1
+  showPerspective()
   beginDraft()
   updateStyle(style)
   showModels({...data, models})
@@ -551,7 +584,7 @@ function render(data) {
   pendingWrite = null
   el('preview').value = ''
   el('accept').disabled = true
-  put('write-status', '续写会追加到章末。润色前请先在正文选中文字。')
+  put('write-status', viewpoint.selectedIndex < 0 ? '原人物在本章前没有明确档案，请重新选择视角。' : '续写会追加到章末。润色前请先在正文选中文字。')
   put('title', data.title)
   put('number', '第' + data.number + '章')
   put('status', data.revision ? '已保存 · v' + data.revision : '新草稿')
@@ -650,11 +683,13 @@ el('generate').onclick = () => run(async () => {
   const start = el('body').selectionStart
   const end = el('body').selectionEnd
   const selection = mode === '润色' ? body.slice(start, end) : ''
+  if (viewpoint.selectedIndex < 0) throw Error('请先选择写作视角')
   const doubts = page.findings.filter(row => row.chapter < page.number && ['同名','别名','人物'].includes(row.kind) &&
-    /同名|重名|指向多人|未标记/.test(row.message))
+    /同名|重名|指向多人|未标记|别名循环/.test(row.message))
   if (doubts.length && !confirm('前文有待核对的人物记录，可能影响生成。\n' +
     doubts.map(row => '第' + row.chapter + '章 · ' + row.message).join('\n') + '\n仍按当前记忆生成吗？')) return
-  const request = {op:'write', style, n:page.number, model:el('model').value, mode,
+  const request = {op:'write', perspective:viewpoint.value, perspectiveRevision:page.perspectiveRevision,
+    style, n:page.number, model:el('model').value, mode,
     profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:el('instruction').value}
   if (mode === '润色') {
     request.polish = el('polish').value

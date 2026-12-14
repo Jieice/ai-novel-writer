@@ -20,6 +20,11 @@ article{overflow:auto;display:flex;flex-direction:column;min-width:0;padding:24p
 textarea{width:100%;resize:vertical;padding:10px}textarea:focus{outline:1px solid var(--sea)}
 #body{flex:1;min-height:100px;padding:24px 0;border:0;outline:0;resize:none;font:19px/2.05 Georgia,"Songti SC",SimSun,serif;letter-spacing:.4px}
 #notice{color:var(--warn);white-space:pre-wrap;overflow-wrap:anywhere;max-height:22vh;overflow:auto}
+#perspective{max-width:min(14em,100%)}
+#view-scope{background:var(--panel);border-radius:8px;margin:8px 0;padding:7px 12px;overflow-wrap:anywhere}
+#view-scope p{margin:3px 0}#known-title{color:var(--sea);font-weight:600}
+#known-list{max-height:16vh;overflow:auto}#known-list button{font-size:13px;margin:4px 6px 0 0;text-align:left}
+#world-person{margin-bottom:6px}
 #writer{border-top:1px solid var(--line);padding-top:4px}#writer h2{margin:8px 0}.writer-controls{display:flex;align-items:end;flex-wrap:wrap;gap:8px}.writer-controls label:not([hidden]){min-width:0;max-width:100%;display:grid;gap:3px}.writer-controls .instruction{flex:1;min-width:180px}.writer-controls input,.writer-controls select{min-width:0;max-width:100%;font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;padding:7px;background:var(--paper)}#write-status{margin:4px 0;font-size:12px}#preview{max-height:140px;resize:vertical;font:14px/1.7 Georgia,"Songti SC",SimSun,serif;white-space:pre-wrap}
 summary{margin-top:8px;color:var(--sea)}.edge{gap:4px;justify-content:space-between;margin-bottom:8px}.edge span{padding:5px 10px;background:var(--card);border-radius:16px}.edge small{flex:1;letter-spacing:0;text-align:center;border-bottom:1px solid #96afa2}
 #timeline div{border-left:2px solid #d4a15e;padding:3px 10px 12px}aside{overflow-wrap:anywhere}

@@ -44,18 +44,72 @@ def ambiguous(groups, group, key, value):
     return ''
 
 
-def alias_update(aliases, blocked, people, changes):
-    for key, name in changes.items():
-        if key in aliases and aliases[key] != name:
+def cast(timeline, warn=None):
+    """保留原始指向到章末，再解析整条链，避免把重复登记误判为改名。"""
+    people, edges, sources, blocked = {}, {}, {}, set()
+    for row in timeline:
+        n = row['chapter']
+        for name in row.get('人物', {}):
+            people.setdefault(name, n)
+        for key, name in row.get('别名', {}).items():
+            if key in edges and edges[key] != name and key not in blocked:
+                blocked.add(key)
+                if warn:
+                    warn(n, '别名', f'「{key}」指向多人，已停止自动扩展检索，请核对称呼。', True)
+            edges[key] = name
+            sources.setdefault(key, n)
+    groups = labels(people)
+    for key in edges:
+        if key not in blocked and (key in people or key in groups):
             blocked.add(key)
-        aliases[key] = name
-    for key in list(aliases):
-        if key in blocked or (key in people and key != aliases[key]):
-            blocked.add(key)
-            del aliases[key]
+            if warn:
+                first = people[key] if key in people else min(people[k] for k in groups[key])
+                warn(max(first, sources[key]), '别名', f'「{key}」与人物重名，请核对称呼。', True)
+    # 通往循环、重名或共用称呼的前缀也要停用。
+    resolved = {}
+    for key in edges:
+        path = {}
+        name = key
+        while name in edges and name not in resolved and name not in blocked:
+            if name in path:
+                loop = list(path)[path[name]:]
+                if warn:
+                    warn(max(sources[k] for k in loop), '别名', '别名循环，请核对「' + '、'.join(loop) + '」。', True)
+                blocked.update(loop)
+                break
+            path[name] = len(path)
+            name = edges[name]
+        if name in blocked or ambiguous(groups, '别名', key, name):
+            blocked.update(path)
+        else:
+            resolved.update(dict.fromkeys(path, resolved.get(name, name)))
+    return sorted(people.keys() - blocked - groups.keys()), resolved
 
 
-def review(n, facts, state, origins, sources, blocked, groups, warn):
+def perspectives(timeline, warn=None):
+    names, aliases = cast(timeline, warn)
+    known = {name: {} for name in names}
+    for row in timeline:
+        n = row['chapter']
+        updates = {}
+        for key, value in row.get('认知', {}).items():
+            name, _, topic = key.partition('/')
+            name = aliases.get(name.strip(), name.strip())
+            topic = topic.strip()
+            if name in known and topic:
+                updates.setdefault((name, topic), set()).add(value.strip() in ('知道', '已知', '知情'))
+        for (name, topic), states in updates.items():
+            if states == {True}:
+                known[name][topic] = n
+            else:
+                known[name].pop(topic, None)
+                if warn and len(states) > 1:
+                    warn(n, '认知', f'「{name}/{topic}」同章认知冲突，已从人物视角排除，请核对本名和别名。', True)
+    return aliases, {name: [dict(topic=topic, chapter=n) for topic, n in items.items()]
+                     for name, items in known.items()}
+
+
+def review(n, facts, state, origins, sources, groups, warn):
     people = state['人物']
     for name, change in facts.get('人物', {}).items():
         old = people.get(name, {}).get('身份')
@@ -80,12 +134,6 @@ def review(n, facts, state, origins, sources, blocked, groups, warn):
                     if issue and issue not in messages:
                         warn(n, '同名', issue, True)
                         messages.add(issue)
-    changes = facts.get('别名', {})
-    previous = blocked.copy()
-    if changes or facts.get('人物'):
-        alias_update(state['别名'], blocked, people.keys() | facts.get('人物', {}).keys(), changes)
-    for key in sorted(blocked - previous):
-        warn(n, '别名', f'「{key}」指向多人或与人物重名，已停止自动扩展检索，请核对称呼。', True)
     for pair in facts.get('关系', {}):
         parts = pair.split('/')
         if len(parts) != 2 or not all(p.strip() for p in parts) or parts[0].strip() == parts[1].strip():

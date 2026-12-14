@@ -12,7 +12,7 @@ const hints = {
 }
 const guidance = {
   人物档案:'同名时分别填写固定标记，如医生、船长。关系、认知和收支沿用完整名称，如李明（医生）/阿宁。人物秘密不会自动变成其他人的认知。',
-  人物认知:'认知记录本章获知的内容。知情前提要求本章开始前就已知情，姓名和事项用 / 分隔。',
+  人物认知:'用「姓名/事项」登记本章变化。只有知道、已知、知情会带入下一章的人物视角。不知或怀疑会撤下该事项。知情前提按章前原名和原值核对。',
   时间线:'日期与相隔天数二选一。回忆后接原主线，穿越会重设主线。模糊时间请填时间描述。',
   资产:'每项填本章净变化，首次填期初数量。收入用正数，支出用负数，统一单位。',
   世界规则:'规则和状态记录本章的新设定。两类前提分别核对章前的同名规则和状态，值要完全一致。',
@@ -33,6 +33,7 @@ function input(label, value, hint='', choices=null) {
   field.placeholder = hint
   field.dataset.key = label
   if (label === '姓名') field.setAttribute('list','world-names')
+  if (label === '认知') field.setAttribute('list','awareness')
   box.append(field)
   return box
 }
@@ -119,7 +120,10 @@ async function readWorld() {
 
 function showWorld() {
   const view = el('world-view'), filter = el('world-filter').value.trim().toLowerCase()
-  const {state,dates,ages,origins,timeline} = snapshot
+  const {state,dates,ages,origins,timeline,perspectives} = snapshot
+  const person = el('world-person')
+  person.hidden = worldTab !== '人物认知'
+  const focus = person.hidden ? '' : person.value
   view.replaceChildren()
   function card(title, lines) {
     if (![title,...lines].join(' ').toLowerCase().includes(filter)) return
@@ -127,7 +131,10 @@ function showWorld() {
     entry.append(node('strong',title),...lines.map(line => node('div',line)))
     view.append(entry)
   }
-  if (worldTab === '人物档案') {
+  if (focus) {
+    const rows = perspectives[focus]
+    card(focus + ' · 截至本章已知 ' + rows.length + ' 项', rows.map(r => '第' + r.chapter + '章 · ' + r.topic))
+  } else if (worldTab === '人物档案') {
     for (const [name, profile] of Object.entries(state.人物)) {
       const age = Object.hasOwn(ages,name) ? ' · ' + ages[name] + ' 周岁（' + snapshot.date + '）' : ''
       const fields = Object.entries(profile).map(([k,v]) => k + ' · ' + v + '（第' + origins[name][k] + '章）')
@@ -149,6 +156,11 @@ function showWorld() {
       const row = timeline[i], lines = []
       for (const key of groups[worldTab]) {
         for (const [name,v] of Object.entries(row[key] || {})) {
+          if (focus) {
+            const who = name.split('/')[0].trim()
+            const owner = Object.hasOwn(state.别名, who) ? state.别名[who] : who
+            if (owner !== focus || ![name,v,key].join(' ').toLowerCase().includes(filter)) continue
+          }
           if (key === '人物') {
             for (const [k,detail] of Object.entries(v)) lines.push(name + ' · ' + k + ' · ' + detail)
           } else lines.push(key + ' · ' + name + ' · ' + v)
@@ -173,12 +185,17 @@ for (const tab of Object.keys(groups)) {
 }
 async function previewWorld(facts) {
   snapshot = await api('world',{facts:{...facts,摘要:el('summary').value}})
+  const person = el('world-person'), chosen = person.value
+  const names = Object.keys(snapshot.perspectives)
+  person.replaceChildren(new Option('全部人物与原始记录',''), ...names.map(name => new Option(name,name)))
+  if (names.includes(chosen)) person.value = chosen
   el('world-names').replaceChildren(...Object.keys(snapshot.state.人物).map(n => new Option(n,n)))
   put('world-info',snapshot.issues.join('\n') || '预览无冲突。应用后还需保存版本。')
 }
 el('open-world').onclick = () => run(async () => {
   const facts = await readFacts()
   if (!facts || Array.isArray(facts) || typeof facts !== 'object') throw Error('章节事实须为 JSON 对象')
+  el('world-person').value = ''
   await previewWorld(facts)
   buildEditor(facts)
   changed = false
@@ -188,7 +205,7 @@ el('open-world').onclick = () => run(async () => {
   worldPanel.scrollTop = 0
 })
 el('world-editor').oninput = markWorld
-el('world-filter').oninput = showWorld
+el('world-person').onchange = el('world-filter').oninput = showWorld
 function updateWorld(apply) {
   run(async () => {
     try {

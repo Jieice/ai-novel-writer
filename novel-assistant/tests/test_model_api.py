@@ -83,6 +83,20 @@ class ProfilesTest(unittest.TestCase):
         self.assertEqual(self.post('delete_profile', profile=item)['models'], [])
         self.assertFalse(ai.read_profiles())
 
+    def test_character_prompt_over_http(self):
+        rev = self.post('save_profile', profile=self.fields)['profiles'][0]['revision']
+        self.post('save', n=1, body='密室开了。', revision=0, facts={
+            '人物': {'阿禾': {'秘密': '隐藏身份'}, '老吴': {'身份': '船长'}},
+            '摘要': '暗号', '认知': {'阿禾/有风': '知情', '阿禾/金库': '怀疑', '老吴/玉佩': '知道'}})
+        for mode, selection in [('续写', ''), ('润色', '岸边')]:
+            self.post('write', n=2, body='岸边见。', mode=mode, selection=selection, model='本机',
+                      profileRevision=rev, perspective='阿禾')
+            prompt = str(self.model.calls[-1][2]['messages'])
+            for word in ('阿禾', '有风', '岸边', '视角'):
+                self.assertIn(word, prompt)
+            for word in ('密室', '隐藏身份', '老吴', '暗号', '金库', '玉佩'):
+                self.assertNotIn(word, prompt)
+
     def test_changed_destination(self):
         item = self.post('save_profile', profile=self.fields)['profiles'][0]
         changed = dict(item, url=item['url'] + '/other/chat/completions')

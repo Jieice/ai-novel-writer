@@ -175,7 +175,7 @@ def replay(rows, *, writing=None):
     findings, sources, timeline = [], {}, []
     clock = world.Clock()
     origins = {}
-    blocked, groups = set(), {}
+    groups = {}
 
     def warn(n, kind, message, conflict=False):
         findings.append(dict(chapter=n, kind=kind, message=message, conflict=conflict))
@@ -183,7 +183,7 @@ def replay(rows, *, writing=None):
     for row in rows:
         n, facts = row['n'], json.loads(row['facts'])
         clock.step(n, facts, warn)
-        identity.review(n, facts, state, origins, sources, blocked, groups, warn)
+        identity.review(n, facts, state, origins, sources, groups, warn)
         world.update_people(n, facts, state['人物'], origins, clock.current, warn)
         for need, group in [('前提', '状态'), ('知情前提', '认知'), ('规则前提', '规则')]:
             for key, value in facts.get(need, {}).items():
@@ -202,6 +202,7 @@ def replay(rows, *, writing=None):
             if balance < 0:
                 warn(n, '收支', f'{key} 余额为 {balance}，请核对期初余额与收支')
         timeline.append(dict(chapter=n, **facts))
+    state['别名'], perspectives = identity.perspectives(timeline, warn)
     reminders = []
     for key, due in sorted(state['期限'].items(), key=lambda item: item[1]):
         if state['伏笔'].get(key) == '已回收':
@@ -213,7 +214,7 @@ def replay(rows, *, writing=None):
             warn(sources['期限', key], '伏笔', f'{key} 预计第{due}章回收，请核对')
     ages = {name: world.age(profile.get('生日'), clock.current) for name, profile in state['人物'].items()}
     issues = [f'第{item["chapter"]}章 · {item["message"]}' for item in findings]
-    return dict(state=state, issues=issues, timeline=timeline, reminders=reminders, findings=findings,
+    return dict(state=state, perspectives=perspectives, issues=issues, timeline=timeline, reminders=reminders, findings=findings,
                 dates=clock.events, date=clock.current, mainDate=clock.main, origins=origins,
                 ages={k: v for k, v in ages.items() if v is not None and v >= 0})
 
@@ -377,11 +378,8 @@ def search(root, query, before=None, offset=0):
         raise ValueError('截止章号无效')
     until = before - 1 if before is not None else 2**63-1
     with database(root) as db:
-        aliases, blocked, people = {}, set(), set()
-        for row in db.execute('SELECT facts FROM current WHERE n<=? ORDER BY n', (until,)):
-            facts = json.loads(row['facts'])
-            people.update(facts.get('人物', {}))
-            identity.alias_update(aliases, blocked, people, facts.get('别名', {}))
+        rows = db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (until,))
+        _, aliases = identity.cast(dict(chapter=r['n'], **json.loads(r['facts'])) for r in rows)
         hits = list(islice(find_hits(db, query, aliases, until), offset, offset + 21))
     return dict(hits=hits[:20], next_offset=offset + 20 if len(hits) > 20 else None)
 
@@ -398,6 +396,7 @@ def context(root, n, query=''):
     report['timeline'] = report['timeline'][-3:]
     report['dates'] = report['dates'][-3:]
     report.pop('findings')
+    report.pop('perspectives')
     report['previous'] = previous['body'][-500:] if previous else ''
     if n > 1 and not previous:
         report['issues'].append(f'第{n-1}章未入库，请检查进度')

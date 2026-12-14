@@ -76,11 +76,25 @@ def prepare_write(root, data, models):
             latest = db.execute('SELECT coalesce(max(n),0) FROM current').fetchone()[0]
             if n != latest + 1:
                 raise ValueError('请重新载入目录')
-    context = m.context(root, n)
+        name = data.get('perspective', '')
+        if not isinstance(name, str):
+            raise ValueError('请重新选择写作视角')
+        if name:
+            if 'perspectiveRevision' in data and data['perspectiveRevision'] != m.latest_revision(db, n-1):
+                raise ValueError('前文已更新，请重新加载本章并核对人物认知')
+            rows = db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,))
+            _, views = identity.perspectives([dict(chapter=r['n'], **json.loads(r['facts'])) for r in rows])
+            if name not in views:
+                raise ValueError('请选择前文已有、称呼明确的人物档案')
+            # 只从已知事项构造写前记忆，摘要和冲突提示也可能透露秘密。
+            context = dict(人物视角=name, 已知事项=[r['topic'] for r in views[name]],
+                           写作提示='只写视角人物可感知的内容，不读他人内心，不猜测未揭晓的秘密。括号内的档案标记不写入正文。')
+    if not name:
+        context = m.context(root, n)
+        if context['state']['人物'] or context['state']['认知'] or context['state']['规则']:
+            context['写作提示'] = '人物秘密属于作者设定。按各自认知安排言行，未标知情时不要擅自揭密。遵守规则和余额。'
     task = ('仅润色选段，保持原意、人物视角与情节事实，只输出润色后的文字。'
             if mode == '润色' else '基于正文续写本章，只输出新增正文，不重复已有正文，也不提前引用后文信息。')
-    if context['state']['人物'] or context['state']['认知'] or context['state']['规则']:
-        context['写作提示'] = '人物秘密属于作者设定。按各自认知安排言行，未标知情时不要擅自揭密。遵守规则和余额。'
     packet = dict(章号=n, 模式=mode, 任务=task, 写前记忆=context, 选段=selection,
                   正文=body, 要求=instruction)
     if mode == '润色':
@@ -99,7 +113,7 @@ def prepare_write(root, data, models):
                 if phrases:
                     instruction += '选段中发现以下套话，请去掉这些措辞，保留实质信息。' + '、'.join(phrases)
             packet['要求'] = instruction
-    style = slang.guidance(root, data.get('style'), selection or body[-500:], context['previous'], n)
+    style = slang.guidance(root, data.get('style'), selection or body[-500:], context.get('previous', ''), n)
     if style:
         packet['要求'] = (style + '\n' + instruction).strip()
     return models[model], packet
@@ -141,6 +155,9 @@ def load(root, n):
         if not row and n != latest + 1:
             raise ValueError('请重新载入目录')
         report = m.replay(db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n,)), writing=n)
+        report['perspectiveRevision'] = m.latest_revision(db, n-1)
+        if row:
+            _, report['perspectives'] = identity.perspectives(report['timeline'][:-1])
     with lexicon.storage() as db:
         year = lexicon.story(db, str(root.resolve()), n)['year']
     return dict(year=year, title=root.name, volumes=volumes, chapters=chapters, number=n, history=m.history(root, n),
@@ -202,7 +219,8 @@ def dispatch(root, data, models=None):
     if op in ('year_save', 'period_save', 'slang', 'slang_refresh', 'voice_save', 'voice_delete'):
         return slang.manage(root, data)
     if op == 'style_preview':
-        return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], m.context(root, n)['previous'], n))
+        previous = '' if data.get('perspective') else m.context(root, n)['previous']
+        return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], previous, n))
     if op == 'search':
         before = None if data.get('whole') is True else n
         return m.search(root, data['query'], before, data.get('offset', 0))

@@ -11,10 +11,13 @@
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
 <section id="writer" hidden><h2>AI 生成预览</h2><div class="writer-controls">
 <label>模型<select id="model" aria-label="模型"></select></label>
+<label>视角<select id="perspective" aria-label="写作视角" title="前文已保存的人物档案"><option value="">作者视角</option></select></label>
 <label>方式<select id="mode" aria-label="生成方式"><option>续写</option><option>润色</option></select></label>
 <label id="polish-options" hidden>润色方向<select id="polish"><option>保持原风格</option><option>减少套话</option><option>调整节奏</option><option>人物对白</option></select></label>
 <label class="instruction">写作要求<input id="instruction" aria-label="写作要求" placeholder="可选，例如保持克制、少用形容词"></label>
 <button id="generate" disabled>生成预览</button><button id="accept" disabled>采纳到正文</button></div>
+<div id="view-scope" hidden><details id="known"><summary id="known-title"></summary><div id="known-list"></div></details>
+<p>仅附上此人章前已知的事项。本章全文、写作要求和选用的口吻仍会发送。提取记忆单独进行。</p></div>
 <label class="scope"><input id="auto-record" type="checkbox"> 本章保存后用所选模型提取一次记忆，待我确认</label>
 <p id="style-state" hidden></p><p id="destination"></p><p id="write-status" role="status">生成内容只进入预览，采纳后仍需手动保存。</p>
 <textarea id="preview" aria-label="生成内容预览" rows="4" readonly placeholder="生成内容会显示在这里，不会自动修改正文。"></textarea></section>
@@ -88,8 +91,8 @@
 <dialog id="world-panel" aria-labelledby="world-title">
 <div class="style-head"><h2 id="world-title">世界观</h2><span id="world-chapter"></span><button id="world-close">取消</button></div>
 <div id="world-tabs" class="pack-controls"></div>
-<div class="world-grid"><section><h2>本章变化</h2><div id="world-editor"></div><datalist id="world-names"></datalist></section>
-<section><h2>截至本章的预览</h2><input type="search" id="world-filter" aria-label="筛选设定" placeholder="筛选人物、物品或事件"><div id="world-view"></div></section></div>
+<div class="world-grid"><section><h2>本章变化</h2><div id="world-editor"></div><datalist id="world-names"></datalist><datalist id="awareness"><option value="知道"><option value="不知"><option value="怀疑"></datalist></section>
+<section><h2>截至本章的预览</h2><select id="world-person" aria-label="按人物查看认知" hidden></select><input type="search" id="world-filter" aria-label="筛选设定" placeholder="筛选人物、物品或事件"><div id="world-view"></div></section></div>
 <div class="world-footer"><div id="world-info" role="status"></div><div class="voice-row"><button id="world-preview">更新预览</button><button id="world-apply" class="primary">应用到草稿</button></div></div>
 </dialog>
 <dialog id="audit-panel" aria-labelledby="audit-title"><div class="style-head"><h2 id="audit-title">全书审查</h2><span>仅检查已保存版本，含后文</span><button id="audit-close">关闭</button></div>
