@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body>
+<header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
+<span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
+<main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div id="list"></div></nav>
+<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="check">检查</button><button id="export">导出</button></div>
+<textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
+<div id="notice" role="alert"></div></article>
+<aside><h2>章节笔记</h2><label for="summary">本章摘要</label><textarea id="summary" rows="3" placeholder="记下人物和情节的变化"></textarea>
+<details><summary>编辑事实记录</summary><p>填写 JSON，摘要单独编辑。字段示例见 README。</p><textarea id="facts" aria-label="事实记录" rows="8"></textarea></details>
+<h2>人物关系</h2><div id="graph"></div><h2>伏笔时间线</h2><div id="timeline"></div>
+<h2>历史版本</h2><div id="versions"></div></aside></main>
+<dialog><h2>版本对照</h2><div class="compare"><section>当前稿<pre id="current"></pre></section><section>历史稿<pre id="old"></pre></section></div><form method="dialog"><button>关闭</button><button value="restore" class="primary">恢复此版本</button></form></dialog>
+</body></html>

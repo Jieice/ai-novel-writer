@@ -57,7 +57,13 @@ def main():
             p.add_argument('--query', default='')
         elif name == 'restore':
             p.add_argument('version', type=int)
+    web = sub.add_parser('studio', help='本机写作工作台')
+    web.add_argument('root', type=Path)
+    web.add_argument('--port', type=int, default=0)
     a = parser.parse_args()
+    if a.cmd == 'studio':
+        from studio import serve
+        return serve(a.root, a.port)
     if getattr(a, 'number', 1) < 1:
         parser.error('章号必须大于零')
     if a.cmd == 'init':
