@@ -6,7 +6,7 @@
 | **导入独立技能** | [下载 novel-assistant-skill.zip](https://github.com/Jieice/ai-novel-writer/releases/latest/download/novel-assistant-skill.zip)，解压后导入包含 [SKILL.md](novel-assistant/skills/novel-assistant/SKILL.md) 的整个 `novel-assistant` 文件夹。 |
 | **安装 Claude 插件** | 下载仓库，加载含 `.claude-plugin` 的[外层目录](novel-assistant/)。 |
 
-[使用手册](docs/guide.md) · [草稿箱](docs/guide.md#草稿箱) · [整理分卷](docs/guide.md#整理分卷) · [批量导出](docs/guide.md#批量导出) · [口吻与热梗](docs/guide.md#口吻与热梗) · [年代资料包](novel-assistant/era-packs/) · [目录指南](docs/README.md)
+[使用手册](docs/guide.md) · [作品书架](docs/guide.md#作品书架) · [草稿箱](docs/guide.md#草稿箱) · [整理分卷](docs/guide.md#整理分卷) · [批量导出](docs/guide.md#批量导出) · [口吻与热梗](docs/guide.md#口吻与热梗) · [年代资料包](novel-assistant/era-packs/) · [目录指南](docs/README.md)
 
 ![《雾港来信》工作台，左侧切换章节，中间写正文，右侧追踪人物关系和到期伏笔](docs/assets/studio.png)
 

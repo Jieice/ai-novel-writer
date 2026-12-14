@@ -1,5 +1,7 @@
 """启动本机工作台，退出时关闭本次进程创建的服务。"""
+from datetime import datetime
 import json
+import shelf
 import os
 from pathlib import Path
 import sqlite3
@@ -29,6 +31,28 @@ class Launcher:
         self.info = tk.StringVar(value='新建作品时，请选择保存位置并输入书名。')
         tk.Label(frame, textvariable=self.info, wraplength=400, justify='left', pady=16,
                  bg='#f8f7f1', fg='#44625a').pack(anchor='w')
+        self.library = tk.Frame(frame, bg='#f8f7f1')
+        self.library.pack(fill='both', expand=True)
+        self.books = ttk.Treeview(self.library, columns=('genre', 'count', 'date'), height=5,
+                                  selectmode='browse', style='Books.Treeview')
+        ttk.Style(window).configure('Books.Treeview', rowheight=58)
+        for field, label, size in [('#0', '作品书架', 196), ('genre', '题材', 90),
+                                   ('count', '已保存进度', 174), ('date', '最近打开', 145)]:
+            self.books.heading(field, text=label, anchor='w')
+            self.books.column(field, width=size)
+        bar = ttk.Scrollbar(self.library, command=self.books.yview)
+        self.books.configure(yscrollcommand=bar.set)
+        bar.pack(side='right', fill='y')
+        self.books.pack(fill='both', expand=True)
+        self.books.bind('<<TreeviewSelect>>', self.describe)
+        self.books.bind('<Double-1>', lambda e: self.resume() if self.books.identify_row(e.y) else None)
+        self.books.bind('<Return>', lambda e: self.resume())
+        self.actions = tk.Frame(frame, bg='#f8f7f1')
+        self.actions.pack(fill='x', pady=12)
+        for label, command in [('继续写作', self.resume), ('重新定位', self.locate), ('移出书架', self.remove)]:
+            ttk.Button(self.actions, text=label, command=command).pack(side='left', padx=3, ipady=3)
+        self.back = ttk.Button(frame, text='返回书架', command=self.back_to_books)
+        self.reload()
         self.genre = ttk.Combobox(frame, values=list(GENRES), state='readonly', width=38)
         self.genre.current(0)
         self.genre.pack(fill='x')
@@ -41,13 +65,74 @@ class Launcher:
         self.folder = ttk.Button(frame, text='查看作品文件夹', command=lambda: os.startfile(self.server.root))
         ttk.Button(frame, text='退出', command=self.close).pack(side='bottom', anchor='e', pady=(16, 0))
 
+    def reload(self):
+        self.books.delete(*self.books.get_children())
+        self.covers = {}
+        self.info.set('选择题材新建作品，或打开已有作品加入书架。')
+        try:
+            for path, title, genre, count, words, opened in shelf.entries():
+                cover = tk.PhotoImage(width=34, height=46)
+                palette = ['#30635d', '#824337', '#485876', '#735376', '#97682c']
+                cover.put(palette[sum(map(ord, title)) % len(palette)], to=(0, 0, 34, 46))
+                for rect in [(3, 0, 4, 46), (9, 9, 29, 11), (9, 15, 21, 16), (9, 39, 29, 40)]:
+                    cover.put('#f1daac', to=rect)
+                self.covers[path] = cover
+                date = datetime.fromtimestamp(opened / 1e9).strftime('%Y-%m-%d %H:%M')
+                self.books.insert('', 'end', iid=path, text='  ' + title, image=cover,
+                                  values=(genre, f'{count} 章 · {words:,} 字', date))
+            if self.covers:
+                self.books.selection_set(next(iter(self.covers)))
+                self.describe()
+        except (OSError, sqlite3.Error) as exc:
+            self.info.set(f'书架暂不可用，可以手动打开作品。{exc}')
+
+    def describe(self, event=None):
+        if self.books.selection() and not self.server:
+            self.info.set(self.books.selection()[0])
+
+    def resume(self):
+        if self.books.selection() and not self.server:
+            book = Path(self.books.selection()[0])
+            if not book.is_dir():
+                return self.locate()
+            self.launch(book, False)
+
+    def locate(self):
+        if self.books.selection():
+            name = filedialog.askdirectory(title='重新选择这本书所在的目录', mustexist=True)
+            if name:
+                self.launch(Path(name), False, self.books.selection()[0])
+
+    def remove(self):
+        if self.books.selection() and messagebox.askokcancel('移出书架', '只移出本机书架，保留所有作品文件。'):
+            try:
+                shelf.forget(self.books.selection()[0])
+                self.reload()
+            except (OSError, sqlite3.Error) as exc:
+                messagebox.showerror('无法更新书架', str(exc))
+
+    def back_to_books(self):
+        if messagebox.askokcancel('返回书架', '请先保存版本。返回后原浏览器页面将停止工作，确定继续吗？'):
+            self.stop()
+            for widget in (self.link, self.reopen, self.folder, self.back):
+                widget.pack_forget()
+            self.library.pack(fill='both', expand=True)
+            self.actions.pack(fill='x', pady=12)
+            self.genre.pack(fill='x')
+            self.new.pack(fill='x', pady=10, ipady=6)
+            self.open.pack(fill='x', ipady=6)
+            self.reload()
+
     def choose(self, new):
         name = (filedialog.asksaveasfilename(title='输入新书名，将新建同名文件夹', confirmoverwrite=False)
                 if new else filedialog.askdirectory(title='选择内含正文卷和项目文件的目录', mustexist=True))
         if not name:
             return
+        self.launch(Path(name), new)
+
+    def launch(self, book, new, previous=None):
         try:
-            self.start(Path(name), new)
+            self.start(book, new, previous)
         except FileExistsError:
             messagebox.showerror('无法创建', '已有同名文件或目录，请换个书名。')
             return
@@ -56,20 +141,28 @@ class Launcher:
             return
         self.browser()
 
-    def start(self, book, new):
+    def start(self, book, new, previous=None):
         if new:
             init(book, self.genre.get(), '作者自定')
         self.server = create_server(book)
         Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f'http://127.0.0.1:{self.server.server_port}/'
         self.info.set(f'正在写作 · {book.name}\n请保留此窗口。退出前请在浏览器中保存版本。')
-        for widget in (self.genre, self.new, self.open):
+        try:
+            shelf.remember(book, previous)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self.info.set(f'已打开作品，书架更新失败。{exc}')
+        for widget in (self.library, self.actions, self.genre, self.new, self.open):
             widget.pack_forget()
+        self.link.configure(state='normal')
+        self.link.delete(0, 'end')
         self.link.insert(0, self.url)
         self.link.configure(state='readonly')
         self.link.pack(fill='x')
         self.reopen.pack(fill='x', pady=10, ipady=6)
         self.folder.pack(fill='x', ipady=6)
+
+        self.back.pack(fill='x', pady=10, ipady=6)
 
     def browser(self):
         if not webbrowser.open(self.url):
@@ -85,13 +178,18 @@ class Launcher:
     def stop(self):
         self.server.shutdown()
         self.server.server_close()
+        try:
+            shelf.remember(self.server.root, refresh=True)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            messagebox.showwarning('进度未更新', str(exc))
         self.server = None
 
 
-def self_test(app):
+def self_test(window):
     client = build_opener(ProxyHandler({}))
     with tempfile.TemporaryDirectory() as tmp:
         os.environ['NOVEL_SLANG_DIR'] = tmp
+        app = Launcher(window)
         book = Path(tmp) / '测试作品'
         for new in (True, False):
             app.start(book, new)
@@ -124,13 +222,16 @@ def self_test(app):
                         raise ValueError('作品读取失败')
             finally:
                 app.stop()
+            app.reload()
+            if len(app.covers) != 1 or shelf.entries()[0][3:5] != (1, 4):
+                raise ValueError('书架进度错误')
 
 
 if __name__ == '__main__':
     root = tk.Tk()
     if sys.argv[1:] == ['--self-test']:
         root.withdraw()
-        self_test(Launcher(root))
+        self_test(root)
         root.destroy()
     else:
         Launcher(root)
