@@ -8,8 +8,8 @@ from pathlib import Path
 
 def chapter(root, number):
     folder = Path(root) / '正文卷'
-    matches = [p for p in folder.iterdir() if p.is_file() and not p.is_symlink()
-               and p.suffix.lower() in ('.md', '.txt') and p.name.startswith(f'第{number}章')]
+    matches = [p for p in folder.iterdir() if p.name.startswith(f'第{number}章')
+               and p.suffix.lower() in ('.md', '.txt') and not p.is_symlink() and p.is_file()]
     if number <= 0 or len(matches) != 1:
         raise ValueError(f'第{number}章匹配到 {len(matches)} 个文件，请检查章号和重名文件')
     return matches[0]

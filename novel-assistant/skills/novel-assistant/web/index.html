@@ -15,7 +15,8 @@
 <label>方式<select id="mode" aria-label="生成方式"><option>续写</option><option>润色</option></select></label>
 <label id="polish-options" hidden>润色方向<select id="polish"><option>保持原风格</option><option>减少套话</option><option>调整节奏</option><option>人物对白</option></select></label>
 <label class="instruction">写作要求<input id="instruction" aria-label="写作要求" placeholder="可选，例如保持克制、少用形容词"></label>
-<button id="generate" disabled>生成预览</button><button id="accept" disabled>采纳到正文</button></div>
+<label>记忆目标<select id="memory-budget"><option value="4000">4 千字符</option><option value="8000" selected>8 千字符</option><option value="16000">1.6 万字符</option><option value="32000">3.2 万字符</option></select></label>
+<button id="memory-preview">查看写前记忆</button><button id="generate" disabled>生成预览</button><button id="accept" disabled>采纳到正文</button></div>
 <div id="view-scope" hidden><details id="known"><summary id="known-title"></summary><div id="known-list"></div></details>
 <p>仅附上此人章前已知的事项。本章全文、写作要求和选用的口吻仍会发送。提取记忆单独进行。</p></div>
 <label class="scope"><input id="auto-record" type="checkbox"> 本章保存后用所选模型提取一次记忆，待我确认</label>
@@ -96,6 +97,13 @@
 <p id="record-warnings" role="status"></p><div id="record-list"></div><div class="world-footer"><div id="record-info" role="status"></div>
 <div class="voice-row"><button id="record-new">勾选有摘录的新增文本</button><button id="record-clear">清空选择</button><button id="record-verify">核对冲突</button><button id="record-save" class="primary">确认并保存本章</button></div></div>
 </dialog>
+<dialog id="memory-panel" aria-labelledby="memory-title">
+<div class="style-head"><h2 id="memory-title">写前记忆</h2><button id="memory-close">关闭</button></div>
+<p id="memory-scope"></p><strong id="memory-total"></strong><p id="memory-limit"></p>
+<div id="memory-layers"></div>
+<details><summary>查看将发送的记忆原文</summary><pre id="memory-raw"></pre></details>
+<p>仅统计记忆，实际用量由模型分词决定。本章全文、选段、要求和口吻另计。可在世界观的长篇记忆中锁定设定。</p>
+<div class="world-footer"><button class="primary" id="memory-send">用这份记忆生成</button></div></dialog>
 <dialog id="world-panel" aria-labelledby="world-title">
 <div class="style-head"><h2 id="world-title">世界观</h2><span id="world-chapter"></span><button id="world-close">取消</button></div>
 <div id="world-tabs" class="pack-controls"></div>

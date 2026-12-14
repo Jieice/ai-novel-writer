@@ -12,7 +12,8 @@ def preview(root, n, facts):
     memory.validate(facts)
     with memory.database(root) as db:
         before = db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,))
-        return memory.replay(chain(before, [dict(n=n, facts=json.dumps(facts))]), writing=n)
+        return memory.replay(chain(before, [dict(n=n, facts=json.dumps(facts))]), writing=n,
+                             volumes=memory.volumes(db))
 
 
 def audit(root):

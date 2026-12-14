@@ -10,7 +10,7 @@ def request(**fields):
     query = urlencode(dict(format='json', **fields))
     with closing(HTTPSConnection('www.wikidata.org', timeout=8)) as conn:
         conn.request('GET', '/w/api.php?' + query, headers={
-            'User-Agent': 'ai-novel-writer/3.8.4 (https://github.com/Jieice/ai-novel-writer)'})
+            'User-Agent': 'ai-novel-writer/3.8.5 (https://github.com/Jieice/ai-novel-writer)'})
         with conn.getresponse() as response:
             limit = 4 * 1024 * 1024
             data = response.read(limit + 1)

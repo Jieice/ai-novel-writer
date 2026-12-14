@@ -703,7 +703,33 @@ el('search').onsubmit = event => {
 }
 el('more').onclick = searchChapters
 el('mode').onchange = () => { el('polish-options').hidden = el('mode').value !== '润色' }
-el('generate').onclick = () => run(async () => {
+const memoryPanel = el('memory-panel')
+const layerNames = {state:'当前设定',previous:'上章结尾',timeline:'近期章节',hits:'相关前文',reminders:'伏笔提醒',storyline:'故事线',date:'当前日期'}
+function displayMemory(info, request) {
+  const {characters,bytes,sizes,budget,raw} = info
+  put('memory-scope','第' + request.n + '章 · ' + request.storyline + ' · ' + (request.perspective || '作者视角') + ' · 本地预览，尚未发送')
+  put('memory-total',characters.toLocaleString() + ' 字符 / 目标 ' + budget.toLocaleString() + ' · ' + bytes.toLocaleString() + ' 字节')
+  put('memory-limit',characters > budget ? '已超目标，锁定项、必要提示、上章结尾或人物已知事项会完整保留。' : '展开各项查看内容。')
+  const list = el('memory-layers'), values = JSON.parse(raw)
+  list.replaceChildren()
+  for (const [name,size] of Object.entries(sizes).sort((a,b) => b[1] - a[1])) {
+    const row = node('details',''), label = node('summary',''), bar = node('progress','')
+    bar.max = characters
+    bar.value = size
+    label.append(node('span',layerNames[name] || name),bar,node('span',size.toLocaleString()))
+    const value = values[name]
+    row.append(label,node('pre',typeof value === 'string' ? value : JSON.stringify(value,null,2)))
+    list.append(row)
+  }
+  put('memory-raw',raw)
+  el('memory-raw').parentElement.open = false
+  memoryPanel.showModal()
+  memoryPanel.scrollTop = 0
+}
+el('memory-close').onclick = () => memoryPanel.close()
+el('memory-preview').onclick = () => run(() => writeChapter(true))
+el('generate').onclick = () => run(() => writeChapter(false),true)
+async function writeChapter(previewOnly, memoryHash) {
   const body = el('body').value
   const mode = el('mode').value
   const start = el('body').selectionStart
@@ -712,20 +738,31 @@ el('generate').onclick = () => run(async () => {
   if (viewpoint.selectedIndex < 0) throw Error('请先选择写作视角')
   const doubts = page.findings.filter(row => row.chapter < page.number && ['同名','别名','人物'].includes(row.kind) &&
     /同名|重名|指向多人|未标记|别名循环/.test(row.message))
-  if (doubts.length && !confirm('前文有待核对的同名或身份记录，可能影响生成。\n' +
+  if (!previewOnly && doubts.length && !confirm('前文有待核对的同名或身份记录，可能影响生成。\n' +
     doubts.map(row => '第' + row.chapter + '章 · ' + row.message).join('\n') + '\n仍按当前记忆生成吗？')) return
-  const storyline = (await readFacts()).故事线?.trim() || '主线'
+  const draft = await readFacts()
+  const storyline = draft.故事线?.trim() || '主线'
   if (storyline !== page.storyline) {
     await refreshLine()
     throw Error('请核对新故事线的记忆后重新生成')
   }
-  const request = {op:'write', storyline, perspective:viewpoint.value, perspectiveRevision:page.perspectiveRevision,
+  const request = {storyline, place:draft.地点 ?? '', budget:Number(el('memory-budget').value), perspective:viewpoint.value, perspectiveRevision:page.perspectiveRevision,
     style, n:page.number, model:el('model').value, mode,
     profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:el('instruction').value}
   if (mode === '润色') {
     request.polish = el('polish').value
     request.selectionStart = Array.from(body.slice(0, start)).length
   }
+  if (previewOnly) {
+    const info = await api('memory_preview',request)
+    displayMemory(info, request)
+    el('memory-send').onclick = () => {
+      memoryPanel.close()
+      run(() => writeChapter(false,info.memoryHash),true)
+    }
+    return
+  }
+  Object.assign(request,{op:'write',memoryHash})
   pendingWrite = null
   el('accept').disabled = true
   el('preview').value = ''
@@ -792,7 +829,7 @@ el('generate').onclick = () => run(async () => {
   const repeated = mode === '润色' && (body.slice(0,start).trimEnd().endsWith(text.trim()) || body.slice(end).trimStart().startsWith(text.trim()))
   const note = repeated ? '预览与相邻正文重复，采纳会保留两份。' : '请核对人物和情节，采纳后仍需保存。'
   put('write-status', (mode === '润色' ? '采纳将替换原选段。' : '采纳将追加到章末。') + note)
-}, true)
+}
 el('accept').onclick = () => {
   if (!pendingWrite || busy) return
   if (el('body').value !== pendingWrite.body) {
@@ -840,7 +877,7 @@ el('save').onclick = () => run(async () => {
   if (Object.keys(facts).length) {
     const report = await api('world', {facts})
     const warnings = report.findings.filter(item => item.chapter === page.number &&
-      ['人物','别名','关系','同名','物品','势力','地点'].includes(item.kind)).map(item => item.message)
+      ['人物','别名','关系','同名','物品','势力','地点','长篇记忆'].includes(item.kind)).map(item => item.message)
     if (warnings.length && !confirm(warnings.join('\n') + '\n确认仍按当前记录保存吗？')) {
       put('notice', '未保存，请在世界观中核对标记和章前状态。')
       return

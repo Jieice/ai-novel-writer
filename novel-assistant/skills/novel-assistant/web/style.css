@@ -96,6 +96,15 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #era-report span,#era-choices span,#era-entries span{display:block;color:var(--muted);font-size:12px}#era-report strong{color:var(--warn)}
 @media(max-width:560px){#era-panel{padding:15px}#era-form{grid-template-columns:1fr 1fr}#era-form label:first-child,#era-form label:nth-child(4),#era-form button{grid-column:1/-1}.pack-controls strong{width:100%}}
 
+#memory-panel{max-height:90dvh;width:min(680px,94vw);overflow-wrap:anywhere}
+#memory-total,#memory-panel summary{color:var(--sea)}#memory-panel summary{cursor:pointer;padding:7px 0}
+#memory-panel pre{padding:12px;background:var(--panel);border-radius:8px;font:14px/1.65 system-ui;max-height:32dvh}
+#memory-layers summary{display:grid;align-items:center;grid-template-columns:6em 1fr 4em;gap:10px;border-top:1px solid var(--line)}
+#memory-layers summary span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#memory-layers summary span:first-child:before{content:'＋ '}
+#memory-layers details[open] summary span:first-child:before{content:'－ '}
+#memory-layers progress{width:100%;min-width:0;height:10px;accent-color:var(--sea)}
+@media(max-width:600px){#memory-panel{padding:14px}}
 #world-panel,#audit-panel{background:var(--paper);max-height:92dvh;overflow-wrap:anywhere}
 #world-panel button,#audit-panel button{font-size:13px;padding:6px 11px}
 .world-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;margin:16px 0}

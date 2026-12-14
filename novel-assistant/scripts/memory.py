@@ -9,6 +9,7 @@ import sqlite3
 import tempfile
 from uuid import uuid4
 
+import recall
 import world
 import identity
 from export import chapter
@@ -55,6 +56,8 @@ def database(root):
     path = folder / 'story.db'
     with closing(sqlite3.connect(path)) as db:
         db.row_factory = sqlite3.Row
+        # 大书连续读章节时允许 SQLite 映射前 64 MiB，超出部分照常分页读取。
+        db.execute('PRAGMA mmap_size=67108864')
         with db:
             db.execute('BEGIN IMMEDIATE')
             upgrade(db, path)
@@ -141,6 +144,9 @@ def validate(facts):
     if not isinstance(facts, dict):
         raise ValueError('章节事实需为 JSON 对象')
     for k, v in facts.items():
+        if k == '长篇记忆':
+            recall.validate(v)
+            continue
         if k == '人物':
             world.validate_people(v)
             continue
@@ -176,7 +182,7 @@ def validate(facts):
         raise ValueError(f'无法识别的字段或值类型 {k}')
 
 
-def replay(rows, *, writing=None, storyline=None):
+def replay(rows, *, writing=None, storyline=None, volumes=()):
     state = {k: {} for k in ('状态', '关系', '别名', '伏笔', '认知', '余额', '期限', '人物', '规则')}
     findings, sources, timeline = [], {}, []
     clock = world.Clock()
@@ -223,6 +229,7 @@ def replay(rows, *, writing=None, storyline=None):
             if balance < 0:
                 warn(n, '收支', f'{key} 余额为 {balance}，请核对期初余额与收支')
         timeline.append(dict(chapter=n, **facts))
+    notes = recall.history(timeline, volumes, warn)
     active = storyline or clock.label
     line = clock.lines.get(active, world.StoryLine())
     for name, fields in line.profiles.items():
@@ -243,17 +250,28 @@ def replay(rows, *, writing=None, storyline=None):
     current = line.date if storyline else clock.current
     ages = {name: world.age(profile.get('生日'), current) for name, profile in state['人物'].items()}
     issues = [f'第{item["chapter"]}章 · {item["message"]}' for item in findings]
-    return dict(state=state, perspectives=perspectives, issues=issues, timeline=timeline, reminders=reminders, findings=findings,
+    return dict(notes=notes, state=state, perspectives=perspectives, issues=issues, timeline=timeline, reminders=reminders, findings=findings,
                 dates=clock.events, date=current, mainDate=clock.main, origins=origins, storyline=active,
                 ages={k: v for k, v in ages.items() if v is not None and v >= 0})
 
 
+def volumes(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='volumes'").fetchone():
+        return []
+    return [dict(r) for r in db.execute('SELECT first,title FROM volumes ORDER BY first')]
+
+
 def overview(db):
-    return replay(db.execute('SELECT n,facts FROM current ORDER BY n'))
+    return replay(db.execute('SELECT n,facts FROM current ORDER BY n'), volumes=volumes(db))
 
 
 def publish_memory(root, db, report, changes=()):
     lines = ['# 连载记忆', '', '由章节快照生成，请修改章节事实后重新同步。', '']
+    if report['notes']:
+        lines.append('## 长篇记忆')
+        for item in report['notes']:
+            lines.append(f"- 第{item['chapter']}章 · {item['label']} · {item['name']} · {item['status']} · {item['text']}")
+        lines.append('')
     for group, items in report['state'].items():
         lines.extend([f'## {group}', ''])
         if group == '人物':
@@ -281,7 +299,7 @@ def record(db, n, text, facts):
     if errors:
         raise ValueError('，'.join(errors))
     encoded = json.dumps(facts, ensure_ascii=False, sort_keys=True)
-    old = db.execute('SELECT * FROM current WHERE n=?', (n,)).fetchone()
+    old = db.execute('SELECT * FROM versions WHERE n=? ORDER BY id DESC LIMIT 1', (n,)).fetchone()
     if old and old['body'] == text and old['facts'] == encoded:
         return old['id']
     return db.execute('INSERT INTO versions(n,body,facts) VALUES(?,?,?)', (n, text, encoded)).lastrowid
@@ -369,7 +387,7 @@ def history(root, n):
             'SELECT id,created,length(body) AS characters FROM versions WHERE n=? ORDER BY id DESC', (n,))]
 
 
-def find_hits(db, query, aliases, until, *, per_term=None):
+def find_hits(db, query, aliases, until, *, per_term=None, chapters=None):
     terms = dict.fromkeys(query.split())
     if not terms:
         return
@@ -381,11 +399,18 @@ def find_hits(db, query, aliases, until, *, per_term=None):
     counts = dict.fromkeys(terms, 0)
     # 每章只读一次，先匹配正文，再查事实，优先展示输入的称呼。
     for row in db.execute('SELECT n,body,facts FROM current WHERE n<=? ORDER BY n DESC', (until,)):
+        if chapters is not None and row['n'] not in chapters:
+            continue
+        facts = row['facts']
+        if chapters is not None and '长篇记忆' in facts:
+            clean = json.loads(facts)
+            clean.pop('长篇记忆', None)
+            facts = json.dumps(clean, ensure_ascii=False)
         for term, names in variants.items():
             if per_term and counts[term] >= per_term:
                 continue
             for column, source in (('body', '正文'), ('facts', '事实')):
-                text = row[column]
+                text = facts if column == 'facts' else row[column]
                 matched = next((name for name in names if name in text), None)
                 if matched:
                     pos = text.index(matched)
@@ -413,18 +438,21 @@ def search(root, query, before=None, offset=0):
     return dict(hits=hits[:20], next_offset=offset + 20 if len(hits) > 20 else None)
 
 
-def context(root, n, query='', *, storyline='主线'):
+def context(root, n, query='', *, storyline='主线', focus=None, budget=recall.DEFAULT):
     with database(root) as db:
         if not isinstance(storyline, str):
             raise ValueError('故事线请填文字')
         storyline = storyline.strip() or '主线'
+        parts = volumes(db)
         report = replay(db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,)),
-                        writing=n, storyline=storyline)
+                        writing=n, storyline=storyline, volumes=parts)
         chapters = [row for row in report['timeline'] if row.get('故事线', '主线').strip() == storyline]
         start = next((i for i in range(len(chapters)-1, -1, -1) if chapters[i].get('叙事') == '穿越'), 0)
         chapters = chapters[start:]
         previous = db.execute('SELECT body FROM current WHERE n=?', (chapters[-1]['chapter'],)).fetchone() if chapters else None
-        hits = list(find_hits(db, query, report['state']['别名'], n-1, per_term=5))
+        hits = list(find_hits(db, query, report['state']['别名'], n-1, per_term=5,
+                              chapters={row['chapter'] for row in chapters})) if query else []
+    recall.active(report, parts, n, storyline)
     groups = identity.labels(report['state']['人物'])
     if groups:
         report['同名人物'] = groups
@@ -435,11 +463,13 @@ def context(root, n, query='', *, storyline='主线'):
         report['设定提示'] = '同类同名设定按括号内标记分别追踪，正文使用原名。按章前持有人和最新状态写作，不能确定时不要合并、转移或回收。'
     if n > 1 and (not report['timeline'] or report['timeline'][-1]['chapter'] != n-1):
         report['issues'].append(f'第{n-1}章未入库，请检查进度')
-    report['timeline'] = chapters[-3:]
+    report['timeline'] = [{k: v for k, v in row.items() if k != '长篇记忆'} for row in chapters[-3:]]
     report['dates'] = [event for event in report['dates'] if event['line'] == storyline
                        and chapters and event['chapter'] >= chapters[0]['chapter']][-3:]
     report.pop('findings')
     report.pop('perspectives')
     report['previous'] = previous['body'][-500:] if previous else ''
     report['hits'] = hits
+    if focus is not None:
+        return recall.pack(report, chapters, focus, budget)
     return report

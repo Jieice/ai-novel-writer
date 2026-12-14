@@ -14,6 +14,7 @@ import era_audit
 import continuity
 import identity
 import recorder
+import recall
 import outline
 import drafts
 import memory as m
@@ -71,6 +72,10 @@ def prepare_write(root, data, models):
         raise ValueError('请先在正文中选中要润色的文字')
     if mode == '续写' and selection:
         raise ValueError('续写模式不接受选段')
+    budget = data.get('budget', recall.DEFAULT)
+    place = data.get('place', '')
+    if type(budget) is not int or budget <= 0 or not isinstance(place, str):
+        raise ValueError('请检查记忆字符目标和本章地点')
     storyline = data.get('storyline', '主线')
     if not isinstance(storyline, str):
         raise ValueError('故事线请填文字')
@@ -95,9 +100,10 @@ def prepare_write(root, data, models):
             context = dict(人物视角=name, 已知事项=[r['topic'] for r in views[name]],
                            写作提示='只写视角人物可感知的内容，不读他人内心，不猜测未揭晓的秘密。括号内的档案标记不写入正文。')
     if not name:
-        context = m.context(root, n, storyline=storyline)
-        if context['state']['人物'] or context['state']['认知'] or context['state']['规则']:
-            context['写作提示'] = '人物秘密属于作者设定。按各自认知安排言行，未标知情时不要擅自揭密。遵守规则和余额。'
+        context = m.context(root, n, storyline=storyline, focus=(instruction, selection or body[-500:], place),
+                            budget=budget)
+    if 'memoryHash' in data and data['memoryHash'] != recall.digest(context):
+        raise ValueError('写前记忆已变化，请重新预览后再生成')
     task = ('仅润色选段，保持原意、人物视角与情节事实，只输出润色后的文字。'
             if mode == '润色' else '基于正文续写本章，只输出新增正文，不重复已有正文，也不提前引用后文信息。')
     packet = dict(章号=n, 模式=mode, 任务=task, 写前记忆=context, 选段=selection,
@@ -126,7 +132,7 @@ def prepare_write(root, data, models):
 
 def list_volumes(db):
     db.execute('CREATE TABLE IF NOT EXISTS volumes (first INTEGER PRIMARY KEY, title TEXT NOT NULL)')
-    return [dict(r) for r in db.execute('SELECT first,title FROM volumes ORDER BY first')]
+    return m.volumes(db)
 
 
 def save_volumes(root, data):
@@ -146,6 +152,8 @@ def save_volumes(root, data):
                 raise ValueError('请输入单行卷名')
             starts.remove(first)
             db.execute('INSERT INTO volumes VALUES(?,?)', (first, title.strip()))
+        if db.execute("SELECT 1 FROM current WHERE instr(facts, '长篇记忆')>0 LIMIT 1").fetchone():
+            m.publish_memory(root, db, m.overview(db))
         return dict(volumes=list_volumes(db))
 
 
@@ -160,7 +168,7 @@ def load(root, n):
         if not row and n != latest + 1:
             raise ValueError('请重新载入目录')
         report = m.replay(db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n,)), writing=n,
-                          storyline=None if row else '主线')
+                          storyline=None if row else '主线', volumes=volumes)
         report['perspectiveRevision'] = m.latest_revision(db, n-1)
         if row:
             _, report['perspectives'] = identity.perspectives(report['timeline'][:-1], storyline=report['storyline'])
@@ -185,6 +193,9 @@ def dispatch(root, data, models=None):
         return result
     if isinstance(op, str) and op.startswith('era_'):
         return era_audit.manage(root, data)
+    if op == 'memory_preview':
+        _, packet = prepare_write(root, data, models or {})
+        return recall.usage(packet['写前记忆'], data.get('budget', recall.DEFAULT))
     if op == 'viewpoints':
         label = data['storyline']
         if not isinstance(label, str):

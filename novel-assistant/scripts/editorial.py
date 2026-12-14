@@ -93,13 +93,15 @@ def extract(root, n, models):
     context = m.context(root, n, storyline=saved.get('故事线', '主线'))
     result = model_call(models, '记录员', dict(指令=prompt, 正文=text, 章前=context))
     facts = json.loads(result, object_pairs_hook=identity.unique)
+    if isinstance(facts, dict):
+        facts.pop('长篇记忆', None)
     m.validate(facts)
     if not facts:
         raise ValueError('未提取到事实，请检查返回值')
     # 记录员只提取旧格式字段，保留作者在工作台登记的设定。
     if old:
         for key, value in saved.items():
-            if key in ('日期', '相隔天数', '故事线', '时刻', '季节', '叙事', '人物', '规则', '规则前提', '别名'):
+            if key in ('长篇记忆', '日期', '相隔天数', '故事线', '时刻', '季节', '叙事', '人物', '规则', '规则前提', '别名'):
                 facts[key] = value
             elif key in ('状态', '前提'):
                 for name, item in value.items():
@@ -130,6 +132,7 @@ def branch(root, n, dest):
     from novel import init
     with m.database(root) as db:
         rows = db.execute('SELECT * FROM current WHERE n<=? ORDER BY n', (n,)).fetchall()
+        parts = [part for part in m.volumes(db) if part['first'] <= n]
     if not rows or rows[-1]['n'] != n:
         raise ValueError('分支起点尚未入库')
     config = root / '项目文件/作品.json'
@@ -140,5 +143,8 @@ def branch(root, n, dest):
             path = dest / '正文卷' / chapter(root, row['n']).name
             path.write_text(row['body'], encoding='utf8')
             m.record(db, row['n'], row['body'], json.loads(row['facts']))
+        if parts:
+            db.execute('CREATE TABLE volumes (first INTEGER PRIMARY KEY, title TEXT NOT NULL)')
+            db.executemany('INSERT INTO volumes VALUES(:first,:title)', parts)
         m.publish_memory(dest, db, m.overview(db))
     return dict(目录=str(dest), 章节数=len(rows))

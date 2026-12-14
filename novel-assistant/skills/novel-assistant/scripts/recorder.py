@@ -43,6 +43,7 @@ def parse(text, body):
     evidence = facts.pop('依据', {})
     if not isinstance(evidence, dict):
         evidence = {}
+    facts.pop('长篇记忆', None)
     memory.validate(facts)
     rows = []
 

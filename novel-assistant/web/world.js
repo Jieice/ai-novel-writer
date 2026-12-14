@@ -6,7 +6,7 @@ const trackedTypes = {
 }
 const groups = {
   人物档案: ['人物','关系','别名'], 时间线: ['日期','相隔天数','叙事','时间','地点'],
-  人物认知: ['认知','知情前提'], 物品: [], 势力: [], 地点: [], 伏笔: [], 资产: ['收支'], 世界规则: ['规则','规则前提','状态','前提']
+  人物认知: ['认知','知情前提'], 物品: [], 势力: [], 地点: [], 伏笔: [], 资产: ['收支'], 长篇记忆: [], 世界规则: ['规则','规则前提','状态','前提']
 }
 const hints = {
   关系:['甲/乙','旧友'], 别名:['吴伯','老吴'], 认知:['阿禾/密信','知道'], 知情前提:['阿禾/密信','知道'],
@@ -17,6 +17,7 @@ const guidance = {
   人物档案:'同名时分别填写固定标记，如医生、船长。关系、认知和收支沿用完整名称，如李明（医生）/阿宁。人物秘密不会自动变成其他人的认知。',
   人物认知:'用「姓名/事项」登记本章变化。只有知道、已知、知情会带入下一章的人物视角。不知或怀疑会撤下该事项。知情前提按章前原名和原值核对。',
   时间线:'故事线留空为主线。日期与相隔天数二选一。回忆不推进日期，穿越会重设当前线的时间和人物动态。',
+  长篇记忆:'全书记忆跨卷共享，本卷记忆只用于本卷同一故事线。锁定后，即使超出字符目标也会保留。沿用原名更新或废弃，保存后从下一章起生效。',
   资产:'每项填本章净变化，首次填期初数量。收入用正数，支出用负数，统一单位。',
   世界规则:'用「阿禾/能力/读心」登记能力。获得时在状态填已掌握，失去时填已失去。使用时在前提填已掌握，按本线章前状态核对。',
   物品:'每件物品用固定标记区分。本章变化填持有人或状态，转手时沿用原标记。数量增减另记在资产。',
@@ -100,6 +101,15 @@ function addTracked(pane, kind, key='', values={}) {
   pane.querySelector('.entries').append(row)
   return row
 }
+function addNote(pane, item={}) {
+  const row = node('div',''), remove = node('button','移除本章记录')
+  row.className = 'world-row'
+  row.append(input('范围',item.范围 || '全书','',['全书','本卷']),input('操作',item.操作 || '保留','',['保留','锁定','废弃']),
+    input('名称',item.名称,'如灯塔暗号'),input('内容',item.内容,'废弃时可留空'),remove)
+  remove.onclick = () => {row.remove(); markWorld()}
+  pane.querySelector('.entries').append(row)
+  return row
+}
 function buildEditor(facts) {
   const editor = el('world-editor')
   editor.replaceChildren()
@@ -117,6 +127,15 @@ function buildEditor(facts) {
       add.onclick = () => addTracked(pane,tab).querySelector('input').focus()
       for (const [name,values] of trackedEntries(facts,tab)) addTracked(pane,tab,name,values)
       if (!entries.childElementCount) addTracked(pane,tab)
+      continue
+    }
+    if (tab === '长篇记忆') {
+      const entries = node('div',''), add = node('button','＋ 添加记忆')
+      entries.className = 'entries'
+      pane.append(entries,add)
+      add.onclick = () => addNote(pane).querySelector('input').focus()
+      for (const item of facts.长篇记忆 || []) addNote(pane,item)
+      if (!entries.childElementCount) addNote(pane)
       continue
     }
     if (tab === '时间线') {
@@ -177,6 +196,13 @@ async function readWorld() {
     if (Object.keys(values).length) facts[group] = values
     else delete facts[group]
   }
+  const notes = []
+  for (const row of el('world-editor').querySelectorAll('[data-tab="长篇记忆"] .world-row')) {
+    const [范围,操作,名称,内容] = [...row.querySelectorAll('[data-key]')].map(read)
+    if (名称 || 内容 || 操作 !== '保留') notes.push({范围,操作,名称,内容})
+  }
+  if (notes.length) facts.长篇记忆 = notes
+  else delete facts.长篇记忆
   delete facts.伏笔
   delete facts.期限
   for (const pane of el('world-editor').querySelectorAll('[data-track]')) {
@@ -255,6 +281,19 @@ function showWorld() {
   }
   if (Object.hasOwn(trackedTypes,worldTab)) {
     showTracked(worldTab,card)
+  } else if (worldTab === '长篇记忆') {
+    for (const note of [...snapshot.notes].reverse()) {
+      const entry = card(note.name + ' · ' + note.status, ['第' + note.chapter + '章 · ' + note.label, note.text])
+      if (!entry || note.chapter === page.number) continue
+      const use = node('button','复制到本章')
+      use.onclick = () => {
+        const pane = el('world-editor').querySelector('[data-tab="长篇记忆"]')
+        const row = addNote(pane,{范围:note.scope,名称:note.name,内容:note.text,操作:note.mode === '锁定' ? '锁定' : '保留'})
+        row.querySelector('[data-key="内容"]').focus()
+        markWorld()
+      }
+      entry.append(use)
+    }
   } else if (focus) {
     const rows = perspectives[focus]
     card(snapshot.storyline + ' · ' + focus + ' · 截至本章已知 ' + rows.length + ' 项', rows.map(r => '第' + r.chapter + '章 · ' + r.topic))
