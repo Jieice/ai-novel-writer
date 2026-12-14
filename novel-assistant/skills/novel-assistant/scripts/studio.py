@@ -4,14 +4,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import subprocess
+import sys
 import sqlite3
 from threading import Lock, Thread, Timer
 
 from export import export
 from review import inspect_text
 import memory as m
+import model_api as ai
 
-WEB = Path(__file__).resolve().parents[1] / 'web'
+WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
 WRITE_TIMEOUT = 180
 
 
@@ -116,6 +118,33 @@ def dispatch(root, data, models=None):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        # 无控制台的 Windows 版本没有标准错误流。
+        pass
+
+    def settings(self, data):
+        server = self.server
+        op = data['op']
+        if op != 'profiles':
+            fields = data['profile']
+            name = fields['name'].strip()
+            old = server.models.get(name)
+            if old is not None and not isinstance(old, ai.Profile):
+                raise ValueError('名称已被本地命令占用')
+            if fields.get('revision') != (old.revision if old else None):
+                raise ValueError('配置名重复或设置已更新，请重新打开设置')
+            item = None if op == 'delete_profile' else ai.profile(fields, old)
+            if op == 'test_profile':
+                ai.complete(item, None, server.write_timeout)
+                return dict(ok=True)
+            ai.store_profile(name, item)
+            if item:
+                server.models[name] = item
+            else:
+                server.models.pop(name, None)
+        return dict(models=sorted(server.models), profiles=[p.public() for p in server.models.values()
+                                                            if isinstance(p, ai.Profile)])
+
     def reply(self, payload, mime='application/json', status=200):
         if not isinstance(payload, bytes):
             payload = json.dumps(payload, ensure_ascii=False).encode()
@@ -146,16 +175,27 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > 8 * 1024 * 1024:
                 return self.send_error(413)
             data = json.loads(self.rfile.read(length))
-            if data.get('op') == 'write':
-                command, packet = prepare_write(self.server.root, data, self.server.models)
+            if data.get('op') in ('write', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
                     return self.reply(dict(error='已有模型任务正在运行'), status=409)
                 try:
+                    if data['op'] != 'write':
+                        return self.reply(self.settings(data))
+                    command, packet = prepare_write(self.server.root, data, self.server.models)
+                    if isinstance(command, ai.Profile):
+                        if data.get('profileRevision') != command.revision:
+                            raise ValueError('模型配置已变化，请重新打开模型设置')
+                        text = ai.complete(command, packet, self.server.write_timeout)
+                        return self.reply(json.dumps(dict(text=text, done=True)).encode() + b'\n',
+                                          'application/x-ndjson')
                     self.stream_write(command, packet)
                 finally:
                     self.server.write_lock.release()
             else:
-                self.reply(dispatch(self.server.root, data, self.server.models))
+                result = dispatch(self.server.root, data, self.server.models)
+                if data.get('op') == 'load':
+                    result['profiles'] = [p.public() for p in self.server.models.values() if isinstance(p, ai.Profile)]
+                self.reply(result)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
             self.reply(dict(error=str(exc)), status=400)
 
@@ -244,13 +284,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def serve(root, port, models=None, timeout=WRITE_TIMEOUT):
+def create_server(root, port=0, models=None, timeout=WRITE_TIMEOUT):
     m.sync(root)
-    with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
-        server.root = root
-        server.models = models or {}
-        server.write_timeout = timeout
-        server.write_lock = Lock()
+    profiles = ai.read_profiles()
+    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server.root = root
+    server.models = profiles | (models or {})
+    server.write_timeout = timeout
+    server.write_lock = Lock()
+    return server
+
+
+def serve(root, port, models=None, timeout=WRITE_TIMEOUT):
+    with create_server(root, port, models, timeout) as server:
         print(f'http://127.0.0.1:{server.server_port}/', flush=True)
         try:
             server.serve_forever()

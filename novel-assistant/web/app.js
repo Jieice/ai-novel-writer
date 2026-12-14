@@ -46,20 +46,94 @@ async function run(action, writing = false) {
 function count() {
   put('count', (el('body').value.match(/[一-龥]/g) || []).length + ' 字')
 }
+let profiles = []
+const selectedProfile = name => profiles.find(p => p.name === name)
+function destination() {
+  const item = selectedProfile(el('model').value)
+  put('destination', item ? (item.ready ? '' : '需重新填写密钥 · ') + item.model + ' · 草稿与前文记忆将发送到 ' + item.url : '使用本地命令，数据去向取决于该命令。')
+}
+el('model').onchange = destination
+function showModels(data, selected = el('model').value) {
+  profiles = data.profiles ?? profiles
+  page.models = data.models
+  el('writer').hidden = !data.models.length
+  el('model').replaceChildren(...data.models.map(name => new Option(name, name)))
+  if (data.models.includes(selected)) el('model').value = selected
+  else if (data.models.includes('默认')) el('model').value = '默认'
+  destination()
+}
+const panel = el('settings-panel')
+const form = el('settings-form')
+function editProfile() {
+  const item = selectedProfile(el('profiles').value)
+  el('profile-name').value = item?.name || ''
+  el('profile-name').readOnly = !!item
+  el('api-url').value = item?.url || ''
+  el('preset').value = [...el('preset').options].some(o => o.value === item?.url) ? item.url : ''
+  el('model-id').value = item?.model || ''
+  el('api-key').value = ''
+  el('api-key').placeholder = item?.needs_key ? (item.ready ? '已设置，同地址留空沿用' : '请重新填写密钥') : '本机服务可留空'
+  el('forget-row').hidden = !item?.needs_key
+  el('forget-key').checked = false
+  el('temperature').value = item?.temperature ?? 0.7
+  el('tokens').value = item?.tokens ?? 2048
+  el('remove-profile').hidden = !item
+  put('settings-info', '')
+}
+el('settings').onclick = () => run(async () => {
+  showModels(await api('profiles'))
+  el('profiles').replaceChildren(new Option('＋ 新建配置',''), ...profiles.map(p => new Option(p.name,p.name)))
+  if (selectedProfile(el('model').value)) el('profiles').value = el('model').value
+  editProfile()
+  panel.showModal()
+})
+el('profiles').onchange = editProfile
+el('preset').onchange = () => {
+  el('api-url').value = el('preset').value
+  el('api-key').value = ''
+  if (!el('profile-name').value && el('preset').value) el('profile-name').value = el('preset').selectedOptions[0].text
+}
+el('api-url').oninput = () => {
+  el('preset').value = ''
+  el('api-key').value = ''
+}
+panel.onclose = () => { el('api-key').value = '' }
+el('cancel-settings').onclick = () => panel.close()
+form.oninput = () => put('settings-info','')
+async function changeProfile(op) {
+  if (op !== 'delete_profile' && !form.reportValidity()) return
+  const name = el('profile-name').value.trim()
+  if (op === 'delete_profile' && !confirm('删除配置「' + name + '」？')) return
+  const profile = {name, url:el('api-url').value.trim(), model:el('model-id').value.trim(),
+    key:el('api-key').value.trim(), clear:el('forget-key').checked,
+    temperature:el('temperature').valueAsNumber, tokens:el('tokens').valueAsNumber,
+    revision:selectedProfile(el('profiles').value)?.revision}
+  await run(async () => {
+    el('settings-info').dataset.error = 'false'
+    put('settings-info', op === 'test_profile' ? '正在测试连接……' : '正在更新……')
+    try {
+      const data = await api(op, {profile})
+      if (op === 'test_profile') return put('settings-info','连接成功。点击保存配置后即可使用。')
+      showModels(data, name)
+      panel.close()
+      put('notice', op === 'delete_profile' ? '已删除配置' : '已保存模型配置')
+    } catch (e) {
+      el('settings-info').dataset.error = 'true'
+      put('settings-info', e.message)
+    }
+  })
+}
+form.onsubmit = e => { e.preventDefault(); changeProfile('save_profile') }
+el('test-profile').onclick = () => changeProfile('test_profile')
+el('remove-profile').onclick = () => changeProfile('delete_profile')
 function render(data) {
   resetSearch()
   el('whole').checked = false
   const models = data.models ?? page?.models ?? []
   page = data
-  page.models = models
+  showModels({...data, models})
   dirty = false
   pendingWrite = null
-  const selected = el('model').value
-  el('writer').hidden = !models.length
-  el('model').replaceChildren()
-  for (const name of models) el('model').append(new Option(name, name))
-  if (models.includes(selected)) el('model').value = selected
-  else if (models.includes('默认')) el('model').value = '默认'
   el('preview').value = ''
   el('accept').disabled = true
   put('write-status', '续写会追加到章末。润色前请先在正文选中文字。')
@@ -165,7 +239,7 @@ el('generate').onclick = () => run(async () => {
   const end = el('body').selectionEnd
   const selection = mode === '润色' ? body.slice(start, end) : ''
   const request = {op:'write', n:page.number, model:el('model').value, mode,
-    body, selection, instruction:el('instruction').value}
+    profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:el('instruction').value}
   pendingWrite = null
   el('accept').disabled = true
   el('preview').value = ''
@@ -231,11 +305,6 @@ el('accept').onclick = () => {
   }
   el('body').focus()
   dirty = true
-  if (event.target.id === 'body' && pendingWrite) {
-    pendingWrite = null
-    el('accept').disabled = true
-    put('write-status', '正文已修改，请重新生成预览。')
-  }
   count()
   put('status', '尚未保存')
   put('notice', '')
@@ -269,6 +338,6 @@ el('export').onclick = () => run(async () => {
   put('notice', '已导出到 ' + (await api('export')).path)
 })
 document.onkeydown = e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); el('save').click() }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (!document.querySelector('dialog[open]')) el('save').click() }
 }
 openChapter(0)

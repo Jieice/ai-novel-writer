@@ -30,7 +30,8 @@ def init(root, genre, pov):
     fields = GENRES[genre].split()
     root.mkdir(parents=True, exist_ok=False)
     docs = root / '项目文件'
-    shutil.copytree(Path(__file__).resolve().parents[1] / 'templates/项目文件', docs)
+    base = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]
+    shutil.copytree(base / 'templates/项目文件', docs)
     (root / '正文卷').mkdir()
     config = dict(title=root.name, genre=genre, pov=pov, fields=fields)
     (docs / '作品.json').write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding='utf8')

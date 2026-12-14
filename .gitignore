@@ -60,3 +60,4 @@ credentials/
 __pycache__/
 *.pyc
 .venv/
+/dist/

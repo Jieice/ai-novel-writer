@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -30,7 +31,8 @@ class WritingTest(unittest.TestCase):
             config = self.book.parent / 'models.json'
             config.write_text(json.dumps(models), encoding='utf8')
             cmd += ['--models', str(config)]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, encoding='utf8')
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, encoding='utf8',
+                                env=dict(os.environ, HOME=str(self.book.parent), USERPROFILE=str(self.book.parent)))
         self.addCleanup(proc.stdout.close)
         self.addCleanup(proc.wait, 10)
         self.addCleanup(proc.kill)
