@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import sqlite3
+import memory
 
 from export import export
 from review import check
@@ -44,13 +46,33 @@ def main():
     create.add_argument('root', type=Path)
     create.add_argument('--genre', choices=GENRES, default='通用')
     create.add_argument('--pov', default='作者自定')
-    for name in ('check', 'export'):
+    sub.add_parser('sync').add_argument('root', type=Path)
+    for name in ('check', 'export', 'save', 'context', 'history', 'restore'):
         p = sub.add_parser(name)
         p.add_argument('root', type=Path)
         p.add_argument('number', type=int)
+        if name == 'save':
+            p.add_argument('--facts', type=Path)
+        elif name == 'context':
+            p.add_argument('--query', default='')
+        elif name == 'restore':
+            p.add_argument('version', type=int)
     a = parser.parse_args()
+    if getattr(a, 'number', 1) < 1:
+        parser.error('章号必须大于零')
     if a.cmd == 'init':
         result = init(a.root, a.genre, a.pov)
+    elif a.cmd == 'sync':
+        result = memory.sync(a.root)
+    elif a.cmd == 'save':
+        facts = json.loads(a.facts.read_text(encoding='utf-8-sig')) if a.facts else None
+        result = memory.save(a.root, a.number, facts)
+    elif a.cmd == 'history':
+        result = memory.history(a.root, a.number)
+    elif a.cmd == 'restore':
+        result = memory.save(a.root, a.number, restore=a.version)
+    elif a.cmd == 'context':
+        result = memory.context(a.root, a.number, a.query)
     elif a.cmd == 'check':
         result = check(a.root, a.number)
     else:
@@ -62,6 +84,6 @@ def main():
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         print(f'[ERROR] {exc}', file=sys.stderr)
         sys.exit(3)
