@@ -96,7 +96,7 @@ def self_test(app):
         for new in (True, False):
             app.start(book, new)
             try:
-                for asset in ('', 'app.js', 'style.css'):
+                for asset in ('', 'app.js', 'world.js', 'style.css'):
                     with client.open(app.url + asset, timeout=10) as result:
                         if not result.read():
                             raise ValueError(asset)
@@ -114,11 +114,13 @@ def self_test(app):
                         report = json.load(result)
                         if task['op'] == 'check' and report['era']['hits'][0]['title'] != '微信':
                             raise ValueError('年代检查失败')
-                data = dict(op='save', n=1, revision=0, body='水落石出。', facts={}) if new else dict(op='load')
+                data = dict(op='save', n=1, revision=0, body='水落石出。',
+                            facts={'日期': '2008-06-01', '人物': {'甲': {'生日': '1990-06-02'}}}) if new else dict(op='load')
                 req = Request(app.url + 'book', json.dumps(data).encode(),
                               {'Content-Type':'application/json', 'Origin':app.url.rstrip('/')})
                 with client.open(req, timeout=10) as result:
-                    if json.load(result)['body'] != '水落石出。':
+                    saved = json.load(result)
+                    if saved['body'] != '水落石出。' or saved['ages'] != {'甲': 17}:
                         raise ValueError('作品读取失败')
             finally:
                 app.stop()

@@ -37,7 +37,10 @@ def validate(pack):
         if not year or title.lower() in seen:
             raise ValueError(f'第 {i} 条缺少年份或词名重复')
         seen.add(title.lower())
-        items.append(dict(title=title, year=year, event=field(row, 'event', 24), source=field(row, 'source', 320)))
+        item = dict(title=title, year=year, event=field(row, 'event', 24), source=field(row, 'source', 320))
+        if 'note' in row:
+            item['note'] = field(row, 'note', 320)
+        items.append(item)
     return dict(name=name, version=pack['version'], items=items)
 
 
@@ -79,16 +82,17 @@ def manage(root, data):
                 if old and (old['version'] != data.get('version') or old['version'] >= pack['version']):
                     raise ValueError('已有同名包，更新时请提高版本号并重新确认')
                 enabled = old['enabled'] if old else True
-            elif op == 'era_collect':
+            elif op in ('era_collect', 'era_batch'):
                 name = PERSONAL
                 old = packs.get(name, dict(version=0, items=[]))
-                item = data['item']
+                entries = [data['item']] if op == 'era_collect' else data['items']
                 if old['version'] != data.get('version'):
                     raise ValueError('采集记录已变化，请重新打开资料库')
-                title = field(item, 'title', 60)
-                rows = [r for r in old['items'] if r['title'].lower() != title.lower()]
-                pack = validate(dict(name=name, version=old['version']+1, items=rows+[item]))
-                enabled = True
+                batch = validate(dict(name=name, version=1, items=entries))['items']
+                titles = {r['title'].lower() for r in batch}
+                rows = [r for r in old['items'] if r['title'].lower() not in titles]
+                pack = validate(dict(name=name, version=old['version']+1, items=rows+batch))
+                enabled = old.get('enabled', True)
             elif op == 'era_toggle':
                 name, enabled = data['name'], data['enabled']
                 if type(enabled) is not bool or name not in packs:
@@ -104,36 +108,47 @@ def manage(root, data):
                     builtin=p['builtin'], count=len(p['items'])) for k, p in current.items()])
 
 
+def build_index(db, book):
+    facts = {}
+    for pack in packages(db, book).values():
+        if not pack['enabled']:
+            continue
+        for row in pack['items']:
+            if 'note' in row:
+                continue  # 物价等资料没有首发含义，只供作者查阅。
+            key = row['title'].translate(ASCII_LOWER)
+            # 同名资料取较早记录，避免将后续平台发行误作首次发行。
+            prev = facts.get(key)
+            if not prev or pack['name'] == PERSONAL or (prev['pack'] != PERSONAL and row['year'] < prev['year']):
+                facts[key] = dict(row, pack=pack['name'], kind='记录')
+    # 日常词和单字歧义大，只检查辨识度较高的流行表达。
+    for word in EVIDENCE:
+        if len(word) < 3 and word not in ('破防', '内卷', '躺平', '给力', '官宣'):
+            continue
+        if word.lower() in facts:
+            continue
+        info = lexicon.period_info(db, word, None)
+        first = lexicon.parse_periods(info['periods'])[0][0]
+        facts[word.lower()] = dict(title=word, year=first, event='流行记录', pack='流行语',
+                                   source=info['evidence'], kind='用语')
+    # 长词优先，例如微信红包和微信。英文词只匹配独立名称。
+    index = {}
+    for key in sorted(facts, key=len, reverse=True):
+        index.setdefault(key[0], []).append(key)
+    return index, facts
+
+
 def audit(root, body, n, year=None):
     book = str(root.resolve())
     with lexicon.storage() as db:
         year = lexicon.year_value(year) or lexicon.story(db, book, n)['year']
         if not year:
             return dict(year=None, hits=[], truncated=False)
-        facts = {}
-        for pack in packages(db, book).values():
-            if not pack['enabled']:
-                continue
-            for row in pack['items']:
-                key = row['title'].translate(ASCII_LOWER)
-                # 同名资料取较早记录，避免将后续平台发行误作首次发行。
-                prev = facts.get(key)
-                if not prev or pack['name'] == PERSONAL or (prev['pack'] != PERSONAL and row['year'] < prev['year']):
-                    facts[key] = dict(row, pack=pack['name'], kind='记录')
-        # 日常词和单字歧义大，只检查辨识度较高的流行表达。
-        for word in EVIDENCE:
-            if len(word) < 3 and word not in ('破防', '内卷', '躺平', '给力', '官宣'):
-                continue
-            if word.lower() in facts:
-                continue
-            info = lexicon.period_info(db, word, year)
-            first = lexicon.parse_periods(info['periods'])[0][0]
-            facts[word.lower()] = dict(title=word, year=first, event='流行记录', pack='流行语',
-                                       source=info['evidence'], kind='用语')
-    # 长词优先，例如微信红包和微信。英文词只匹配独立名称。
-    index = {}
-    for key in sorted(facts, key=len, reverse=True):
-        index.setdefault(key[0], []).append(key)
+        index, facts = build_index(db, book)
+    return scan(body, year, index, facts)
+
+
+def scan(body, year, index, facts):
     hits = []
     line, pos = 1, 0
     lower = body.translate(ASCII_LOWER)

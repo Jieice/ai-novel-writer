@@ -83,12 +83,18 @@ def extract(root, n, models):
               '回收的伏笔值写已回收。不能确定的字段省略。')
     with m.database(root) as db:
         revision = m.latest_revision(db, n)
+        old = db.execute('SELECT facts FROM current WHERE n=?', (n,)).fetchone()
     text = chapter(root, n).read_text(encoding='utf-8-sig')
     result = model_call(models, '记录员', dict(指令=prompt, 正文=text, 章前=m.context(root, n)))
     facts = json.loads(result)
     m.validate(facts)
     if not facts:
         raise ValueError('未提取到事实，请检查返回值')
+    # 记录员只提取旧格式字段，保留作者在工作台登记的设定。
+    if old:
+        for key, value in json.loads(old['facts']).items():
+            if key in ('日期', '相隔天数', '叙事', '人物', '规则', '规则前提', '别名'):
+                facts[key] = value
     return m.save(root, n, facts, expected=text, expected_revision=revision)
 
 

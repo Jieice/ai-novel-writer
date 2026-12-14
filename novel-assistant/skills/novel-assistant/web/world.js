@@ -1,0 +1,327 @@
+// 表单只编辑本章差量。累计结果永远不写回本章，避免重复记账。
+const worldPanel = el('world-panel')
+const groups = {
+  人物档案: ['人物','关系','别名'], 时间线: ['日期','相隔天数','叙事','时间','地点'],
+  人物认知: ['认知','知情前提'], 资产: ['收支'], 世界规则: ['规则','规则前提','状态','前提'], 伏笔: ['伏笔','期限']
+}
+const hints = {
+  关系:['甲/乙','旧友'], 别名:['吴伯','老吴'], 认知:['阿禾/密信','知道'], 知情前提:['阿禾/密信','知道'],
+  收支:['阿禾/现金（分）、旧宅或船票','整数增减，如 -2'], 规则:['御剑门槛、势力或地理','筑基'],
+  规则前提:['御剑门槛','筑基'], 状态:['阿禾/境界','练气'], 前提:['阿禾/境界','筑基'],
+  伏笔:['旧钥匙','埋入或已回收'], 期限:['旧钥匙','预计回收章号']
+}
+const guidance = {
+  人物档案:'同一人物只填本章变化。出场填本章动作，秘密不会自动变成其他人的认知。',
+  人物认知:'认知记录本章获知的内容。知情前提要求本章开始前就已知情，姓名和事项用 / 分隔。',
+  时间线:'日期与相隔天数二选一。回忆后接原主线，穿越会重设主线。模糊时间请填时间描述。',
+  资产:'每项填本章净变化，首次填期初数量。收入用正数，支出用负数，统一单位。',
+  世界规则:'规则和状态记录本章的新设定。两类前提分别核对章前的同名规则和状态，值要完全一致。',
+  伏笔:'回收时沿用原名称，状态填已回收。期限按章号填写。'
+}
+let worldTab, snapshot, changed
+function markWorld() {
+  changed = true
+  put('world-info','修改尚未应用，更新预览可重新核对。')
+}
+function input(label, value, hint='', choices=null) {
+  const box = node('label',label), field = node(choices ? 'select' : 'input','')
+  if (choices) field.append(...choices.map(k => new Option(k,k)))
+  field.value = value ?? ''
+  // 单行控件会折叠换行，未编辑的旧版 JSON 文本要原样保留。
+  field.original = value
+  field.initial = field.value
+  field.placeholder = hint
+  field.dataset.key = label
+  if (label === '姓名') field.setAttribute('list','world-names')
+  box.append(field)
+  return box
+}
+function addEntry(section, key='', value='') {
+  const group = section.dataset.group, row = node('div','')
+  row.className = 'world-row'
+  if (group === '人物') {
+    row.append(input('姓名',key),input('生日',value.生日,'1990-06-02 或 1990'),input('年龄',value.年龄,'手填周岁'),
+      input('生死',value.生死,'',['','在世','死亡','复活','不明']))
+    for (const label of ['身份','性格','秘密','经历','出场']) row.append(input(label,value[label]))
+  } else {
+    const [name, example] = hints[group]
+    row.append(input('名称',key,name),input(group,value,example))
+  }
+  const remove = node('button','移除')
+  remove.onclick = () => {row.remove(); markWorld()}
+  row.append(remove)
+  section.querySelector('.entries').append(row)
+  return row
+}
+function buildEditor(facts) {
+  const editor = el('world-editor')
+  editor.replaceChildren()
+  for (const [tab, keys] of Object.entries(groups)) {
+    const pane = node('div','')
+    pane.dataset.tab = tab
+    pane.append(node('p',guidance[tab]))
+    editor.append(pane)
+    if (tab === '时间线') {
+      pane.className = 'calendar'
+      pane.append(input('日期',facts.日期,'2008-06-01 或 2008'),input('相隔天数',facts.相隔天数,'距上次主线日期'),
+        input('叙事',facts.叙事,'',['','顺叙','回忆','穿越']),input('时间',facts.时间,'时间描述，如次日黄昏'),input('地点',facts.地点))
+      continue
+    }
+    for (const key of keys) {
+      const section = node('div',''), entries = node('div',''), add = node('button','＋ 添加' + key)
+      entries.className = 'entries'
+      section.dataset.group = key
+      section.append(node('strong',key),entries,add)
+      pane.append(section)
+      add.onclick = () => addEntry(section).querySelector('input').focus()
+      for (const [name, value] of Object.entries(facts[key] || {})) addEntry(section,name,value)
+      if (!entries.childElementCount && !['别名','关系'].includes(key)) addEntry(section)
+    }
+  }
+}
+function readWorld() {
+  const facts = JSON.parse(el('facts').value || '{}')
+  function read(field) {
+    return field.value === field.initial && typeof field.original === 'string' ? field.original : field.value.trim()
+  }
+  function integer(s) {
+    if (!/^[+-]?[0-9]+$/.test(s) || !Number.isSafeInteger(Number(s))) throw Error('请填写可精确表示的整数，检查收支、年龄、期限及相隔天数')
+    return Number(s)
+  }
+  for (const field of el('world-editor').querySelectorAll('.calendar [data-key]')) {
+    const key = field.dataset.key, v = read(field)
+    if (!v) delete facts[key]
+    else facts[key] = key === '相隔天数' ? integer(v) : v
+  }
+  for (const section of el('world-editor').querySelectorAll('[data-group]')) {
+    const group = section.dataset.group, values = Object.create(null)
+    for (const row of section.querySelectorAll('.world-row')) {
+      const [name,...fields] = row.querySelectorAll('[data-key]')
+      const key = read(name), filled = fields.filter(read)
+      if (!key && !filled.length) continue
+      if (!key || !filled.length) throw Error('请补全' + group + '的名称和内容')
+      if (key in values) throw Error(group + '有重名记录，请合并「' + key + '」')
+      const pairs = filled.map(f => [f.dataset.key, ['收支','年龄','期限'].includes(f.dataset.key) ? integer(read(f)) : read(f)])
+      values[key] = group === '人物' ? Object.fromEntries(pairs) : pairs[0][1]
+    }
+    if (Object.keys(values).length) facts[group] = values
+    else delete facts[group]
+  }
+  return facts
+}
+
+function showWorld() {
+  const view = el('world-view'), filter = el('world-filter').value.trim().toLowerCase()
+  const {state,dates,ages,origins,timeline} = snapshot
+  view.replaceChildren()
+  function card(title, lines) {
+    if (![title,...lines].join(' ').toLowerCase().includes(filter)) return
+    const entry = node('section','')
+    entry.append(node('strong',title),...lines.map(line => node('div',line)))
+    view.append(entry)
+  }
+  if (worldTab === '人物档案') {
+    for (const [name, profile] of Object.entries(state.人物)) {
+      const age = Object.hasOwn(ages,name) ? ' · ' + ages[name] + ' 周岁（' + snapshot.date + '）' : ''
+      const fields = Object.entries(profile).map(([k,v]) => k + ' · ' + v + '（第' + origins[name][k] + '章）')
+      card(name + age,fields)
+    }
+  } else if (worldTab === '时间线') {
+    for (const event of [...dates].reverse()) {
+      const distance = event.days === null ? '' : '距第' + event.previous + '章 ' + event.days + ' 天'
+      card('第' + event.chapter + '章 · ' + event.mode + ' ' + (event.date || ''), [distance,event.time,event.place,event.summary].filter(Boolean))
+    }
+  } else {
+    for (const key of groups[worldTab]) {
+      const field = key === '收支' ? '余额' : key
+      for (const [name,v] of Object.entries(state[field] || {})) card(name,[field + ' · ' + v])
+    }
+  }
+  if (worldTab !== '时间线') {
+    for (let i=timeline.length-1; i>=0; i--) {
+      const row = timeline[i], lines = []
+      for (const key of groups[worldTab]) {
+        for (const [name,v] of Object.entries(row[key] || {})) {
+          if (key === '人物') {
+            for (const [k,detail] of Object.entries(v)) lines.push(name + ' · ' + k + ' · ' + detail)
+          } else lines.push(key + ' · ' + name + ' · ' + v)
+        }
+      }
+      if (lines.length) card('第' + row.chapter + '章',lines)
+    }
+  }
+  if (!view.childElementCount) view.append(node('p',filter ? '没有匹配的记录。' : '暂无记录，填写后点击更新预览。'))
+}
+function selectTab(tab) {
+  worldTab = tab
+  el('world-filter').value = ''
+  for (const pane of el('world-editor').children) pane.hidden = pane.dataset.tab !== tab
+  for (const button of el('world-tabs').children) button.classList.toggle('active',button.textContent === tab)
+  showWorld()
+}
+for (const tab of Object.keys(groups)) {
+  const button = node('button',tab)
+  button.onclick = () => selectTab(tab)
+  el('world-tabs').append(button)
+}
+async function previewWorld(facts) {
+  snapshot = await api('world',{facts:{...facts,摘要:el('summary').value}})
+  el('world-names').replaceChildren(...Object.keys(snapshot.state.人物).map(n => new Option(n,n)))
+  put('world-info',snapshot.issues.join('\n') || '预览无冲突。应用后还需保存版本。')
+}
+el('open-world').onclick = () => run(async () => {
+  const facts = JSON.parse(el('facts').value || '{}')
+  if (!facts || Array.isArray(facts) || typeof facts !== 'object') throw Error('章节事实须为 JSON 对象')
+  await previewWorld(facts)
+  buildEditor(facts)
+  changed = false
+  put('world-chapter','第' + page.number + '章 · 草稿')
+  selectTab('人物档案')
+  worldPanel.showModal()
+  worldPanel.scrollTop = 0
+})
+el('world-editor').oninput = markWorld
+el('world-filter').oninput = showWorld
+function updateWorld(apply) {
+  run(async () => {
+    try {
+      const facts = readWorld()
+      await previewWorld(facts)
+      showWorld()
+      if (!apply) return
+      if (changed) {
+        el('facts').value = JSON.stringify(facts,null,2)
+        el('facts').dispatchEvent(new Event('input',{bubbles:true}))
+        put('notice','设定已应用到草稿，保存版本后生效。')
+      }
+      worldPanel.close()
+    } catch(e) { put('world-info',e.message) }
+  })
+}
+el('world-preview').onclick = () => updateWorld(false)
+el('world-apply').onclick = () => updateWorld(true)
+function discardWorld() {return !changed || confirm('放弃尚未应用的设定？')}
+el('world-close').onclick = () => {if (discardWorld()) worldPanel.close()}
+worldPanel.oncancel = e => {if (busy || !discardWorld()) e.preventDefault()}
+window.addEventListener('beforeunload',e => {if (worldPanel.open && changed) {e.preventDefault(); e.returnValue = ''}})
+
+const auditPanel = el('audit-panel')
+el('audit-close').onclick = () => auditPanel.close()
+function visitFinding(row) {
+  if (!canLeave()) return
+  run(async () => {
+    const data = await api('load',{n:row.chapter})
+    auditPanel.close()
+    render(data)
+    put('notice',row.message)
+    if (row.start === undefined) return
+    const body = el('body'), chars = Array.from(body.value)
+    if (chars.slice(row.start,row.end).join('').toLowerCase() !== row.title.toLowerCase()) return
+    body.focus()
+    body.setSelectionRange(chars.slice(0,row.start).join('').length, chars.slice(0,row.end).join('').length)
+  })
+}
+el('open-audit').onclick = () => run(async () => {
+  put('notice','正在复核全书已保存的章节……')
+  const {chapters, recorded, dated, findings} = await api('audit')
+  put('notice','')
+  const kind = el('audit-kind'), conflict = el('audit-conflict'), list = el('audit-results')
+  put('audit-stats','共 ' + chapters + ' 章，' + recorded + ' 章有记录，' + dated + ' 章有年份可查年代。人物和规则依赖登记的事实。点击结果回到原章。')
+  kind.replaceChildren(new Option('全部类别',''), ...[...new Set(findings.map(r => r.kind))].map(k => new Option(k,k)))
+  conflict.checked = false
+  function show() {
+    const rows = findings.filter(r => (!kind.value || r.kind === kind.value) && (!conflict.checked || r.conflict))
+    list.replaceChildren(node('strong',rows.length ? rows.length + ' 条结果' : '当前范围内暂无疑点'))
+    let start = 0
+    const more = node('button','继续查看')
+    function append() {
+      more.remove()
+      for (const r of rows.slice(start, start+50)) {
+        const button = node('button','第' + r.chapter + '章 · ' + r.kind + (r.conflict ? ' · 记录冲突' : ' · 待核对'))
+        button.append(node('span',r.message))
+        button.onclick = () => visitFinding(r)
+        list.append(button)
+      }
+      start += 50
+      if (start < rows.length) list.append(more)
+    }
+    more.onclick = append
+    append()
+  }
+  kind.onchange = conflict.onchange = show
+  show()
+  auditPanel.showModal()
+  auditPanel.scrollTop = 0
+})
+
+let batchRun = null
+const batchResults = el('batch-results')
+function stopBatch() {
+  batchRun = null
+  el('batch-input').readOnly = false
+  el('batch-stop').hidden = true
+  el('batch-start').disabled = el('batch-save').disabled = false
+}
+el('batch-stop').onclick = () => { stopBatch(); put('batch-status','已停止，可勾选已返回的记录。') }
+eraPanel.addEventListener('close', stopBatch)
+el('era-online').addEventListener('change', () => { if (!el('era-online').checked && batchRun) el('batch-stop').click() })
+el('batch-start').onclick = async () => {
+  if (busy || batchRun) return
+  const lines = [...new Set(el('batch-input').value.split('\n').map(s => s.trim()).filter(Boolean))]
+  if (!lines.length || lines.length > 1000) return put('batch-status','请每批填写 1 到 1000 行。')
+  const online = el('era-online').checked
+  if (!online && lines.some(line => !line.includes('\t'))) return put('batch-status','查名称请先允许本次联网，离线请粘贴表格。')
+  const runId = batchRun = Symbol()
+  el('batch-start').disabled = el('batch-save').disabled = true
+  el('batch-input').readOnly = true
+  el('batch-stop').hidden = false
+  batchResults.replaceChildren()
+  const seen = new Set()
+  let failures = 0
+  for (const [i,line] of lines.entries()) {
+    put('batch-status','正在处理 ' + (i+1) + ' / ' + lines.length)
+    try {
+      const cols = line.split('\t').map(s => s.trim())
+      let items
+      if (cols.length === 1 && online && el('era-online').checked) {
+        items = (await api('era_lookup',{online:true,keyword:line})).rows
+        if (batchRun !== runId) return
+        if (!items.length) throw Error('未找到可用年份')
+      } else {
+        if (cols.length < 4 || cols.length > 5) throw Error('请粘贴 4 到 5 列')
+        const [title,year,event,source,note] = cols
+        items = [{title,year:Number(year),event,source,note}]
+      }
+      for (const item of items) {
+        const id = JSON.stringify(item)
+        if (seen.has(id)) continue
+        seen.add(id)
+        const label = node('label',''), box = node('input','')
+        box.type = 'checkbox'
+        box.value = id
+        label.append(box,[item.title,item.year,item.event,item.description,item.note,item.source].filter(Boolean).join(' · '))
+        batchResults.append(label)
+      }
+    } catch(e) {
+      if (batchRun !== runId) return
+      failures++
+      batchResults.append(node('p',line + ' · ' + e.message))
+    }
+  }
+  stopBatch()
+  put('batch-status',seen.size + ' 条候选，' + failures + ' 行未查到或出错。请核实后勾选，每个名称选一项。')
+}
+el('batch-save').onclick = () => eraAction(async () => {
+  const items = [...batchResults.querySelectorAll('input:checked')].map(box => JSON.parse(box.value))
+  if (!items.length) throw Error('请先勾选已核实的资料。')
+  const old = eraPacks.find(p => p.name === '本书采集')
+  if (old) {
+    const current = await api('era_export',{name:old.name})
+    const names = new Set(current.items.map(i => i.title.toLowerCase()))
+    const duplicates = items.filter(i => names.has(i.title.toLowerCase()))
+    if (duplicates.length && !confirm('替换已有资料 ' + duplicates.map(i => i.title).join('、') + '？')) return
+  }
+  await changePacks('era_batch',{items,version:old?.version || 0})
+  put('batch-status','已存入 ' + items.length + ' 条。')
+  for (const box of batchResults.querySelectorAll('input:checked')) box.checked = false
+})

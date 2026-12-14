@@ -7,6 +7,7 @@ import re
 import sqlite3
 
 from years import EVIDENCE
+import world
 
 
 @contextmanager
@@ -40,7 +41,8 @@ def year_value(value):
 
 def story(db, book, n):
     years = dict(db.execute('SELECT n,year FROM story_years WHERE book=? AND n IN (0,?)', (book, n)))
-    return dict(bookYear=years.get(0), chapterYear=years.get(n), year=years.get(n, years.get(0)))
+    when = world.chapter_date(Path(book), n) if n not in years else None
+    return dict(bookYear=years.get(0), chapterYear=years.get(n), year=world.effective_year(years, n, when))
 
 
 def save_story(db, book, n, data):

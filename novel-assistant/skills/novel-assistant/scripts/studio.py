@@ -9,8 +9,9 @@ import sqlite3
 from threading import Lock, Thread, Timer
 
 from export import export
-from review import inspect_chapter
+from review import inspect_chapter, inspect_text
 import era_audit
+import continuity
 import memory as m
 import model_api as ai
 import slang
@@ -65,6 +66,8 @@ def prepare_write(root, data, models):
     context = m.context(root, n)
     task = ('仅润色选段，保持原意、人物视角与情节事实，只输出润色后的文字。'
             if mode == '润色' else '基于正文续写本章，只输出新增正文，不重复已有正文，也不提前引用后文信息。')
+    if context['state']['人物'] or context['state']['认知'] or context['state']['规则']:
+        context['写作提示'] = '人物秘密属于作者设定。按各自认知安排言行，未标知情时不要擅自揭密。遵守规则和余额。'
     packet = dict(章号=n, 模式=mode, 任务=task, 写前记忆=context, 选段=selection,
                   正文=body, 要求=instruction)
     style = slang.guidance(root, data.get('style'), selection or body[-500:], context['previous'], n)
@@ -101,6 +104,10 @@ def dispatch(root, data, models=None):
         return result
     if isinstance(op, str) and op.startswith('era_'):
         return era_audit.manage(root, data)
+    if op == 'world':
+        return continuity.preview(root, n, data['facts'])
+    if op == 'audit':
+        return continuity.audit(root)
     if op == 'voice_samples':
         return dict(rows=voice_stats.samples(root, n, data['name']))
     if op == 'import_terms':
@@ -114,7 +121,15 @@ def dispatch(root, data, models=None):
         before = None if data.get('whole') is True else n
         return m.search(root, data['query'], before, data.get('offset', 0))
     if op == 'check':
-        return inspect_chapter(root, data['body'], n)
+        if 'facts' not in data:
+            return inspect_chapter(root, data['body'], n)
+        draft = continuity.preview(root, n, data['facts'])
+        with lexicon.storage() as db:
+            info = lexicon.story(db, str(root.resolve()), n)
+        year = info['chapterYear'] or (int(draft['date'][:4]) if draft['date'] else info['bookYear'])
+        result = inspect_chapter(root, data['body'], n, year) if year else inspect_text(data['body'], n)
+        result.setdefault('era', dict(year=None, hits=[], truncated=False))
+        return dict(result, issues=draft['issues'])
     if op == 'export':
         return dict(path=str(export(root, n)))
     if op == 'preview':
@@ -178,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-                  '/style.css': ('style.css', 'text/css')}
+                  '/world.js': ('world.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         if self.path not in assets:
             return self.send_error(404)
         name, mime = assets[self.path]

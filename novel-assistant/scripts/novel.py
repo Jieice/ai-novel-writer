@@ -63,6 +63,7 @@ def main():
     search.add_argument('--before', type=int, help='仅查指定章之前的内容')
     search.add_argument('--offset', type=int, default=0)
     sub.add_parser('sync').add_argument('root', type=Path)
+    sub.add_parser('audit', help='复核全书已保存的章节事实与年代').add_argument('root', type=Path)
     sub.add_parser('stats').add_argument('root', type=Path)
     for name in ('check', 'export', 'save', 'context', 'history', 'restore', 'branch', 'review', 'extract'):
         p = sub.add_parser(name)
@@ -107,6 +108,9 @@ def main():
         result = archives.backup(a.root)
     elif a.cmd == 'recover':
         result = archives.recover(a.archive, a.dest)
+    elif a.cmd == 'audit':
+        from continuity import audit
+        result = audit(a.root)
     elif a.cmd == 'stats':
         result = editorial.stats(a.root)
     elif a.cmd == 'branch':

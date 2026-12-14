@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script></head>
 <body>
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
 <button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
 <main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div id="list"></div></nav>
-<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button></div>
+<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button></div>
 <section id="era-report" aria-live="polite" hidden></section>
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
 <section id="writer" hidden><h2>AI 生成预览</h2><div class="writer-controls">
@@ -26,6 +26,16 @@
 <h2>人物关系</h2><div id="graph"></div><h2>伏笔时间线</h2><div id="timeline"></div>
 <h2>历史版本</h2><div id="versions"></div></aside></main>
 <dialog><h2>版本对照</h2><div class="compare"><section>当前稿<pre id="current"></pre></section><section>历史稿<pre id="old"></pre></section></div><form method="dialog"><button>关闭</button><button value="restore" class="primary">恢复此版本</button></form></dialog>
+<dialog id="world-panel" aria-labelledby="world-title">
+<div class="style-head"><h2 id="world-title">世界观</h2><span id="world-chapter"></span><button id="world-close">取消</button></div>
+<div id="world-tabs" class="pack-controls"></div>
+<div class="world-grid"><section><h2>本章变化</h2><div id="world-editor"></div><datalist id="world-names"></datalist></section>
+<section><h2>截至本章的预览</h2><input type="search" id="world-filter" aria-label="筛选设定" placeholder="筛选人物、物品或事件"><div id="world-view"></div></section></div>
+<div class="world-footer"><div id="world-info" role="status"></div><div class="voice-row"><button id="world-preview">更新预览</button><button id="world-apply" class="primary">应用到草稿</button></div></div>
+</dialog>
+<dialog id="audit-panel" aria-labelledby="audit-title"><div class="style-head"><h2 id="audit-title">全书审查</h2><span>仅检查已保存版本，含后文</span><button id="audit-close">关闭</button></div>
+<p id="audit-stats"></p><div class="pack-controls"><select aria-label="筛选审查类别" id="audit-kind"></select><label><input type="checkbox" id="audit-conflict"> 只看记录冲突</label></div><div id="audit-results"></div>
+</dialog>
 <dialog id="settings-panel" aria-labelledby="settings-title">
 <h2 id="settings-title">模型设置</h2>
 <form id="settings-form" autocomplete="off">
@@ -46,7 +56,7 @@
 <div class="style-head"><h2 id="style-title">口吻与热梗</h2><span id="book-genre"></span><button id="style-close">关闭</button></div>
 <div class="era-row">
 <label>全书年份<input type="number" id="book-year" min="1" max="9999" placeholder="不限"></label>
-<label>本章年份<input type="number" id="chapter-year" min="1" max="9999" placeholder="沿用全书"></label>
+<label>本章年份<input type="number" id="chapter-year" min="1" max="9999" placeholder="日期或全书"></label>
 <button id="year-save">保存年份</button><strong id="era-state"></strong></div>
 <div class="style-grid">
 <section><h2>人物口吻</h2>
@@ -81,17 +91,21 @@
 </dialog>
 <dialog id="era-panel" aria-labelledby="era-title">
 <div class="style-head"><h2 id="era-title">年代资料</h2><span id="era-label"></span><button id="era-close">关闭</button></div>
-<p>在「口吻与热梗」保存故事年份，点「检查」复核当前草稿。资料只用于本机比对，穿越者的回忆等情节请自行判断。</p>
+<p>可在「世界观」填写故事日期。年代核对依次采用手设本章年份、故事日期、全书年份。点「检查」复核当前草稿。资料只用于本机比对，穿越者的回忆等情节请自行判断。</p>
 <div class="voice-row"><button id="era-year">设置故事年份</button><button class="primary" id="era-check">检查本章</button></div>
 <h2>本书资料包</h2><div id="era-packs"></div>
 <div class="pack-controls"><input id="era-file" type="file" accept=".json" aria-label="选择年代资料包"><button id="era-import">导入资料包</button></div>
-<p>选择 JSON 文件，每包最多 1000 条。更新同名包前请导出备份。可从发布页下载游戏与影视资料包。</p>
-<details id="era-view" hidden><summary id="era-view-label"></summary><div id="era-entries"></div></details>
+<p>选择 JSON 文件，每包最多 1000 条。更新同名包前请导出备份。发布页另有游戏影视、城乡生活与食品价格资料包。</p>
+<details id="era-view" hidden><summary id="era-view-label"></summary><input type="search" id="era-filter" aria-label="查找本包资料" placeholder="查名称、年份、地区或笔记"><div id="era-entries"></div></details>
 <h2>采集年份</h2><label><input type="checkbox" id="era-online"> 允许本次联网，只向 Wikidata 发送下方关键词和返回的项目编号</label>
 <div class="pack-controls"><input type="search" id="era-query" aria-label="查询年份" maxlength="60" placeholder="例如，微信"><button id="era-find" disabled>联网查询</button></div>
+<details id="batch"><summary>批量采集与历史笔记</summary>
+<p>每行一个名称，勾选上方联网后只向 Wikidata 发送这些名称和查询结果编号，逐个查年份。也可离线粘贴表格，每行依次填写名称、年份、事件、出处，列之间用制表符分开。可加第五列笔记记录地区、价格和单位，含笔记的资料仅供查阅。</p>
+<textarea id="batch-input" rows="4" aria-label="批量关键词或表格" placeholder="每行一个名称，或从表格复制 4 到 5 列"></textarea>
+<div class="pack-controls"><button id="batch-start">整理候选</button><button id="batch-stop" hidden>停止后续查询</button><button id="batch-save">存入勾选项</button></div><p id="batch-status" role="status"></p><div id="batch-results"></div></details>
 <div id="era-choices"></div><p>可直接手填或点选上面的记录。核实地区、平台和事件后保存。本书采集优先，同一名称只保留一条。</p>
 <form id="era-form"><label>正文匹配名称<input id="era-term" required maxlength="60" placeholder="例如，微信红包"></label><label>公元年份<input id="era-date" type="number" required min="1" max="9999"></label><label>事件<input id="era-event" required maxlength="24" placeholder="发布、上线、首播等"></label><label>出处<input id="era-source" required maxlength="320" placeholder="资料名称或网址"></label>
-<button class="primary">存入本书采集</button></form>
+<label>查阅笔记（选填）<input id="era-note" maxlength="320" placeholder="填后仅供查阅，不作年代判断"></label><button class="primary">存入本书采集</button></form>
 <div id="era-info" role="status"></div>
 </dialog>
 </body></html>
