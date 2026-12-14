@@ -1,6 +1,6 @@
 # AI小说创作系统
 
-**v2.1.0** · 用 Markdown 管理长篇小说，在本地写作、审稿和导出。核心命令只需要 Python 3.10 或更高版本。
+**v2.2.0** · 用 Markdown 管理长篇小说，在本地写作、审稿和导出。核心命令只需要 Python 3.10 或更高版本。
 
 ## 从第一章开始
 
@@ -58,6 +58,28 @@ python novel-assistant/scripts/novel.py studio books/示例
 在浏览器打开终端打印的本机地址。用 Ctrl+S 保存一版，点历史版本可对照正文和笔记。点击恢复会创建新版本。人物关系和伏笔按当前章节重放。每次打开会同步新章节，外部编辑过的旧稿需要先执行 `save`。按 Ctrl+C 关闭服务。
 
 ![工作台示例，左侧章节，中间正文，右侧是人物关系、伏笔和版本](docs/studio.png)
+
+## 六类协作审稿、风格趋势和剧情分支
+
+不配置模型时，审稿命令只返回任务清单和材料，模型调用默认关闭。
+
+~~~sh
+python novel-assistant/scripts/novel.py review books/示例 31 --full
+python novel-assistant/scripts/novel.py stats books/示例
+python novel-assistant/scripts/novel.py branch books/示例 25 books/分支A
+~~~
+
+完全审稿需要用户提供六个角色的意见。也可以在明确授权后，通过 `--models` 指定本地 JSON 配置，将 JSON 任务交给明确配置的本地命令。无配置、无自动连接。每个返回会标明角色，不改正文。主笔收到前五个角色的建议。
+
+首次同步会复制现有章节，历史正文原样保留，事实为空。每章事实用作品目录下的 JSON 文件手工填写，或调用本地模型提取。
+
+~~~sh
+python novel-assistant/scripts/novel.py extract books/示例 31 --models books/模型.json
+~~~
+
+先从第25章创建完整独立副本，再在副本里另写第26章，原作品不受影响。分支不会改写共用历史，备份目录、数据库和正文一起备份。
+
+文风统计目前只做描述性指标，不判断好坏，不作为自动拒稿理由。
 
 ## 可选的番茄发布工具
 

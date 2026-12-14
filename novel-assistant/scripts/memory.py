@@ -100,7 +100,10 @@ def publish_memory(root, report):
     lines.append('\n## 章节进度\n')
     for item in report['timeline']:
         lines.append(f"- 第{item['chapter']}章 {item.get('摘要', '待补摘要')}")
-    replace_text(root / '项目文件/连载记忆.md', '\n'.join(lines) + '\n')
+    target = root / '项目文件/连载记忆.md'
+    if target.exists() and not target.read_text(encoding='utf-8-sig').startswith('# 连载记忆\n\n由章节快照生成'):
+        raise ValueError('存在同名手写笔记，请先重命名连载记忆.md')
+    replace_text(target, '\n'.join(lines) + '\n')
 
 
 def record(db, n, text, facts):
@@ -115,10 +118,12 @@ def record(db, n, text, facts):
     return db.execute('INSERT INTO versions(n,body,facts) VALUES(?,?,?)', (n, text, encoded)).lastrowid
 
 
-def save(root, n, facts=None, *, body=None, revision=None, restore=None):
+def save(root, n, facts=None, *, body=None, revision=None, restore=None, expected=None):
     with database(root) as db:
         path = chapter(root, n)
         disk = path.read_text(encoding='utf-8-sig')
+        if expected is not None and disk != expected:
+            raise ValueError('提取期间正文已更改，请重新提取')
         old = db.execute('SELECT * FROM current WHERE n=?', (n,)).fetchone()
         if revision is not None and (not old or old['id'] != revision or old['body'] != disk):
             raise ValueError('章节已在别处修改，请先保存手中草稿并重新加载')
@@ -136,9 +141,9 @@ def save(root, n, facts=None, *, body=None, revision=None, restore=None):
             facts = json.loads(old['facts']) if old else {}
         version = record(db, n, text, facts)
         report = overview(db)
+        publish_memory(root, report)
         if text != disk:
             replace_text(path, text)
-        publish_memory(root, report)
     return dict(version=version, issues=report['issues'])
 
 

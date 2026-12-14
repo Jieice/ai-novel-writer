@@ -5,6 +5,8 @@ from pathlib import Path
 import shutil
 import sys
 import sqlite3
+import subprocess
+import editorial
 import memory
 
 from export import export
@@ -47,11 +49,19 @@ def main():
     create.add_argument('--genre', choices=GENRES, default='通用')
     create.add_argument('--pov', default='作者自定')
     sub.add_parser('sync').add_argument('root', type=Path)
-    for name in ('check', 'export', 'save', 'context', 'history', 'restore'):
+    sub.add_parser('stats').add_argument('root', type=Path)
+    for name in ('check', 'export', 'save', 'context', 'history', 'restore', 'branch', 'review', 'extract'):
         p = sub.add_parser(name)
         p.add_argument('root', type=Path)
         p.add_argument('number', type=int)
-        if name == 'save':
+        if name == 'branch':
+            p.add_argument('dest', type=Path)
+        elif name in ('review', 'extract'):
+            p.add_argument('--models', type=Path, required=name == 'extract')
+            if name == 'review':
+                p.add_argument('--full', action='store_true')
+                p.add_argument('--query', default='')
+        elif name == 'save':
             p.add_argument('--facts', type=Path)
         elif name == 'context':
             p.add_argument('--query', default='')
@@ -68,6 +78,20 @@ def main():
         parser.error('章号必须大于零')
     if a.cmd == 'init':
         result = init(a.root, a.genre, a.pov)
+    elif a.cmd == 'stats':
+        result = editorial.stats(a.root)
+    elif a.cmd == 'branch':
+        result = editorial.branch(a.root, a.number, a.dest)
+    elif a.cmd in ('review', 'extract'):
+        models = None
+        if a.models:
+            models = json.loads(a.models.read_text(encoding='utf-8-sig'))
+            if not isinstance(models, dict):
+                raise ValueError('模型配置必须是 JSON 对象')
+        if a.cmd == 'extract':
+            result = editorial.extract(a.root, a.number, models)
+        else:
+            result = editorial.review(a.root, a.number, a.full, models, a.query)
     elif a.cmd == 'sync':
         result = memory.sync(a.root)
     elif a.cmd == 'save':
@@ -90,6 +114,6 @@ def main():
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.TimeoutExpired) as exc:
         print(f'[ERROR] {exc}', file=sys.stderr)
         sys.exit(3)
