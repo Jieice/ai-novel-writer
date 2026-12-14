@@ -1,0 +1,62 @@
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# AI Agent
+.agents/
+.claude/
+.openclaw-state/
+.trae/
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.bak
+
+# Large files
+*.zip
+*.rar
+*.7z
+
+# Archive (可能包含敏感信息)
+_archive/
+
+# Private files
+*.pem
+*.key
+
+# Environment files (可能包含API Key)
+.env
+.env.*
+secrets/
+credentials/
+
+# 本机作品、旧资料、个人配置
+/books/
+/山村小神医/
+/01_参考小说库/
+/03_写作教程/
+/06_完整项目示例/
+/临时/
+/.workbuddy/
+/开新聊天上下文*.md
+/BypassAIGC/
+/humanizer-zh/
+/novel-assistant/references/示范章*
+/novel-assistant/references/setting-facts.md
+/novel-assistant/references/archive/
+/novel-assistant/scripts/ai_detect_online.py
+正文卷/
+导出/
+.novel/
+__pycache__/
+*.pyc
+.venv/
