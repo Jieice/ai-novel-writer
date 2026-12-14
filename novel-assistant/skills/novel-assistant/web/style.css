@@ -35,8 +35,8 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 @media(max-width:850px){main{display:block;height:auto}header{height:auto;min-height:64px;flex-wrap:wrap;gap:6px;padding:10px}.brand{font-size:15px;gap:6px}.primary{padding:7px 12px}nav,aside,article{padding:18px}nav{max-height:230px}nav small{display:none}h1{font-size:23px;margin:0}#stats{margin:0}#new{margin:8px 0}#list{display:flex;overflow:auto;gap:5px}#list button{width:auto;flex:none;max-width:200px}article{height:auto;min-height:75dvh}.tools{gap:6px}.tools button{padding:5px 10px}#body{font-size:17px;padding:16px 0;min-height:45dvh}.compare{grid-template-columns:1fr}pre{max-height:25vh}}
 
 
-#settings{background:transparent;border-color:#729993;color:#f5f5ef;font-size:13px;padding:6px 10px}
-#settings:hover{background:#26574f}
+#drafts,#settings{background:transparent;border-color:#729993;color:#f5f5ef;font-size:13px;padding:6px 10px}
+#drafts:hover,#settings:hover{background:#26574f}
 #settings-panel{width:min(570px,94vw);background:var(--paper);box-shadow:0 20px 64px #163c3833}
 #settings-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
 #settings-form label:not([hidden]){display:grid;gap:4px;min-width:0}
@@ -153,3 +153,9 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 .compare pre{margin:10px 0 0;scrollbar-gutter:stable;font:16px/1.95 Georgia,"Songti SC",SimSun,serif}
 .compare mark{color:inherit;background:color-mix(in srgb,var(--frame) 20%,transparent);border-bottom:1px solid var(--frame)}
 @media(max-width:600px){#compare-panel{padding:14px}.compare section{padding:10px 12px}.compare pre{font-size:15px}#theme{padding:6px}.brand{flex-basis:100%}}
+
+#draft-panel{width:min(720px,94vw);max-height:94dvh;background:var(--paper)}
+#draft-rows{max-height:26vh;overflow:auto}#draft-rows button{width:100%;display:block;text-align:left;margin:4px 0;overflow-wrap:anywhere}
+#draft-rows span{display:block;color:var(--muted);font-size:13px}
+#draft-text{padding:12px;background:var(--card);max-height:32dvh}#draft-error,#draft-delete{color:var(--error)}
+@media(max-width:960px){header{gap:6px}#drafts,#settings{padding:5px 8px}#draft-panel{padding:14px}}

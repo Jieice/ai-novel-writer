@@ -473,6 +473,7 @@ function render(data) {
   el('whole').checked = false
   const models = data.models ?? page?.models ?? []
   page = data
+  beginDraft()
   updateStyle(style)
   showModels({...data, models})
   dirty = false
@@ -529,16 +530,19 @@ function render(data) {
       compareVersion(old, v.id)
       dialog.returnValue = ''
       dialog.onclose = () => {
-        if (dialog.returnValue === 'restore' && canLeave()) run(async () => render(await api('restore', {id:v.id})))
+        if (dialog.returnValue === 'restore' && canLeave()) run(async () => { await flushDraft(); render(await api('restore', {id:v.id})) })
       }
       dialog.showModal()
     })
     el('versions').append(button)
   }
 }
-const canLeave = () => !dirty || confirm('放弃当前未保存的修改？')
+const canLeave = () => !dirty || confirm('离开当前编辑内容？已暂存的修改可在草稿箱找回。')
 function openChapter(n) {
-  if (canLeave()) run(async () => render(await api('load', {n})))
+  if (canLeave()) run(async () => {
+    await flushDraft()
+    render(await api('load', {n}))
+  })
 }
 window.onbeforeunload = e => { if (dirty) {e.preventDefault(); e.returnValue = ''} }
 let searchOffset = 0
@@ -650,6 +654,7 @@ el('accept').onclick = () => {
   }
   el('body').focus()
   dirty = true
+  scheduleDraft()
   count()
   put('status', '尚未保存')
   put('notice', '')
@@ -660,6 +665,7 @@ el('accept').onclick = () => {
 document.oninput = event => {
   if (!event.target.matches('#body,#facts,#summary')) return
   dirty = true
+  scheduleDraft()
   if (event.target.id !== 'summary') clearEra()
   if (event.target.id === 'body' && pendingWrite) {
     pendingWrite = null
@@ -675,7 +681,7 @@ el('save').onclick = () => run(async () => {
   if (el('summary').value) facts.摘要 = el('summary').value
   const auto = el('auto-record').checked && page.models.length
   const model = el('model').value
-  render(await api('save', {body:el('body').value, facts}))
+  await saveDraftVersion('save', {body:el('body').value, facts})
   if (auto) {
     openRecorder(model)
     await getRecords(true)
@@ -842,4 +848,4 @@ el('export').onclick = () => run(async () => {
 document.onkeydown = e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (!document.querySelector('dialog[open]')) el('save').click() }
 }
-openChapter(0)
+window.addEventListener('DOMContentLoaded', () => openChapter(0))

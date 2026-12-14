@@ -210,6 +210,7 @@ el('audit-close').onclick = () => auditPanel.close()
 function visitFinding(row) {
   if (!canLeave()) return
   run(async () => {
+    await flushDraft()
     const data = await api('load',{n:row.chapter})
     auditPanel.close()
     render(data)

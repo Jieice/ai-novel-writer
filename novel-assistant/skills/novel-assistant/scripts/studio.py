@@ -13,6 +13,7 @@ from review import inspect_chapter, inspect_text
 import era_audit
 import continuity
 import recorder
+import drafts
 import memory as m
 import model_api as ai
 import slang
@@ -114,6 +115,8 @@ def dispatch(root, data, models=None):
             raise ValueError('请重新提取记忆')
         m.save(root, n, data['facts'], body=data['body'], revision=data['revision'], expected_revision=base)
         return load(root, n)
+    if op in ('drafts', 'draft_write', 'draft_read', 'draft_delete'):
+        return drafts.manage(root, data)
     if op == 'theme':
         if data['theme'] not in ('day', 'night', 'sage'):
             raise ValueError('请选择已有主题')
@@ -209,6 +212,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
+                  '/drafts.js': ('drafts.js', 'text/javascript'),
                   '/recorder.js': ('recorder.js', 'text/javascript'),
                   '/world.js': ('world.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         if self.path not in assets:

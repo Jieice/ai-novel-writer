@@ -28,6 +28,28 @@ class ReliabilityTest(unittest.TestCase):
     def write(self, body, revision=0):
         return dispatch(self.book, dict(op='save', n=1, body=body, facts={'摘要': body}, revision=revision))
 
+    def test_separate_drafts_survive_reload_and_out_of_order_writes(self):
+        import zipfile
+        from archives import backup
+        dispatch(self.book, dict(op='load'))
+        draft = dict(op='draft_write', n=1, revision=0, seq=2, slot='a'*32,
+                     body='草稿甲', summary='未写完', facts='{')
+        dispatch(self.book, draft)
+        dispatch(self.book, dict(draft, body='过期', seq=1))
+        dispatch(self.book, dict(draft, body='草稿乙', slot='b'*32))
+        self.assertFalse(self.body.exists())
+        self.assertEqual(memory.history(self.book, 1), [])
+        self.assertEqual(len(dispatch(self.book, dict(op='drafts', n=1))['rows']), 2)
+        self.write('正式稿')
+        self.assertEqual(dispatch(self.book, dict(draft, op='draft_read'))['body'], '草稿甲')
+        with self.assertRaises(ValueError):
+            dispatch(self.book, dict(draft, op='draft_delete', seq=1))
+        dispatch(self.book, dict(draft, op='draft_delete'))
+        self.assertEqual(dispatch(self.book, dict(op='drafts', n=1))['rows'][0]['excerpt'], '草稿乙')
+        with zipfile.ZipFile(backup(self.book)) as pack:
+            self.assertNotIn('.novel/drafts.db', pack.namelist())
+        self.assertEqual(self.body.read_text(encoding='utf8'), '正式稿')
+
     def test_failed_creation_leaves_no_chapter(self):
         self.note.write_text('手写笔记', encoding='utf8')
         with self.assertRaises(ValueError):

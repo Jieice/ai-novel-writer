@@ -102,9 +102,8 @@ function applyRecords(save) {
       const issues = report.issues.join('\n')
       recordMessage(issues || '按当前记录未发现冲突。')
       if (!save || (issues && !confirm('存在待核对记录，仍要保存本章吗？\n' + issues))) return
-      const data = await api('save_memory',{...draft,base:proposal.base})
+      await saveDraftVersion('save_memory',{...draft,base:proposal.base})
       recordPanel.close()
-      render(data)
       put('notice',['已保存正文和勾选的记忆。',...data.issues].join('\n'))
     } catch(e) {recordMessage(e.message)}
   })
