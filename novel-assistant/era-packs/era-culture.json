@@ -1,0 +1,96 @@
+{
+  "name": "游戏与影视",
+  "version": 1,
+  "items": [
+    {
+      "title": "魔兽世界",
+      "year": 2004,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q131007"
+    },
+    {
+      "title": "穿越火线",
+      "year": 2007,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q498866"
+    },
+    {
+      "title": "英雄联盟",
+      "year": 2009,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q223341"
+    },
+    {
+      "title": "植物大战僵尸",
+      "year": 2009,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q379128"
+    },
+    {
+      "title": "王者荣耀",
+      "year": 2015,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q28360116"
+    },
+    {
+      "title": "任天堂Switch",
+      "year": 2017,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q19610114"
+    },
+    {
+      "title": "我不是药神",
+      "year": 2018,
+      "event": "上映",
+      "source": "https://www.wikidata.org/wiki/Q55376631"
+    },
+    {
+      "title": "和平精英",
+      "year": 2019,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q81083842"
+    },
+    {
+      "title": "电影《流浪地球》",
+      "year": 2019,
+      "event": "上映",
+      "source": "https://www.wikidata.org/wiki/Q57966215"
+    },
+    {
+      "title": "哪吒之魔童降世",
+      "year": 2019,
+      "event": "上映",
+      "source": "https://www.wikidata.org/wiki/Q65972529"
+    },
+    {
+      "title": "原神",
+      "year": 2020,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q65059474"
+    },
+    {
+      "title": "PlayStation 5",
+      "year": 2020,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q63184502"
+    },
+    {
+      "title": "《隐秘的角落》",
+      "year": 2020,
+      "event": "首播",
+      "source": "https://www.wikidata.org/wiki/Q96475363"
+    },
+    {
+      "title": "你好，李焕英",
+      "year": 2021,
+      "event": "上映",
+      "source": "https://www.wikidata.org/wiki/Q105221616"
+    },
+    {
+      "title": "黑神话：悟空",
+      "year": 2024,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q98582386"
+    }
+  ]
+}

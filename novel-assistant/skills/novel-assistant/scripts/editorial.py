@@ -6,7 +6,7 @@ import subprocess
 
 from export import chapter
 import memory as m
-from review import inspect_text
+from review import inspect_chapter
 
 ROLES = {
     '连贯性编辑': '核对人物认知、时间、位置和资源。指出矛盾依据及对应章号。',
@@ -51,7 +51,11 @@ def model_call(config, role, task):
 
 def review(root, n, full=False, models=None, query=''):
     text = chapter(root, n).read_text(encoding='utf-8-sig')
-    report = inspect_text(text, n)
+    report = inspect_chapter(root, text, n)
+    if models is not None:
+        # 资料来源及自填说明只留本机，外部审稿只给正文命中位置和参考年份。
+        era = report['era']
+        era['hits'] = [dict(line=r['line'], year=r['year'], text=text[r['start']:r['end']]) for r in era['hits']]
     if report['errors']:
         raise ValueError('，'.join(report['errors']))
     packet = dict(章号=n, 正文=text, 写前记忆=m.context(root, n, query),

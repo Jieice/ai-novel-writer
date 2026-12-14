@@ -75,3 +75,18 @@ dialog{width:min(920px,94vw);border:none;border-radius:12px;color:inherit;paddin
 #term-list label{margin:0;flex:1;min-width:0}#term-list>div{display:flex;align-items:center;background:#eff5f0;border-radius:8px;padding-right:6px;margin:7px 0}
 #term-list button{flex:none;font-size:12px}#term-list .dates{color:var(--sea);font-weight:600}
 #picked button{margin:4px}#pack-status{font-size:12px;overflow-wrap:anywhere}.style-grid summary{cursor:pointer;font-size:13px;margin:8px 0}
+
+.tools{flex-wrap:wrap;gap:8px}.tools button{padding:6px 10px}
+#era-panel{width:min(720px,95vw);max-height:92dvh;background:var(--paper);overflow-wrap:anywhere}
+#era-panel button,#era-report button{padding:6px 10px;font-size:13px}
+#era-panel input:not([type=checkbox]){display:block;width:100%;min-width:0;border:1px solid #bbcfc6;border-radius:7px;padding:8px;background:white;color:var(--ink);font:inherit}
+#era-panel input[type=checkbox]{accent-color:var(--sea)}#era-panel .pack-controls input{flex:1}
+.pack-controls{display:flex;gap:6px;margin:10px 0;align-items:center;flex-wrap:wrap}
+#era-packs .pack-controls{padding:10px;background:#eff5f0;border-radius:8px}.pack-controls strong{margin-right:auto}
+#era-form{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px}#era-form label{min-width:0}#era-form label:nth-child(4){grid-column:1/3}#era-form button{align-self:end}
+#era-info{position:sticky;bottom:0;background:var(--paper);color:#99572a;padding-top:10px}
+#era-report,#era-choices,#era-entries{overflow:auto;max-height:26vh;font-size:13px;overflow-wrap:anywhere}
+#era-report{background:#f8f3e9;padding:10px;flex:none;border-radius:8px;margin:10px 0}
+#era-report button,#era-choices button,#era-entries button{display:block;text-align:left;width:100%;margin:5px 0;overflow-wrap:anywhere}
+#era-report span,#era-choices span,#era-entries span{display:block;color:var(--muted);font-size:12px}#era-report strong{color:#80421e}
+@media(max-width:560px){#era-panel{padding:15px}#era-form{grid-template-columns:1fr 1fr}#era-form label:first-child,#era-form label:nth-child(4),#era-form button{grid-column:1/-1}.pack-controls strong{width:100%}}

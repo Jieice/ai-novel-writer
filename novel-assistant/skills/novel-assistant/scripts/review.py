@@ -4,6 +4,9 @@ import json
 from pathlib import Path
 import re
 import sys
+import sqlite3
+
+from era_audit import audit
 
 from export import chapter
 
@@ -32,8 +35,14 @@ def inspect_text(text, number):
                 errors=errors, notes=notes)
 
 
-def check(root, number):
-    result = inspect_text(chapter(root, number).read_text(encoding='utf-8-sig'), number)
+def inspect_chapter(root, text, number, year=None):
+    result = inspect_text(text, number)
+    result['era'] = audit(root, text, number, year)
+    return result
+
+
+def check(root, number, year=None):
+    result = inspect_chapter(root, chapter(root, number).read_text(encoding='utf-8-sig'), number, year)
     config = Path(root) / '项目文件/作品.json'
     if config.exists():
         data = json.loads(config.read_text(encoding='utf-8-sig'))
@@ -46,12 +55,13 @@ def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', type=Path, required=True)
     parser.add_argument('--chapter', type=int, required=True)
+    parser.add_argument('--year', type=int, help='仅本次检查使用的公元年份')
     parser.add_argument('--strict', action='store_true')
     parser.add_argument('--verbose', action='store_true')
     a = parser.parse_args()
     try:
-        result = check(a.project, a.chapter)
-    except (OSError, ValueError, KeyError) as exc:
+        result = check(a.project, a.chapter, a.year)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         print(f'[ERROR] {exc}', file=sys.stderr)
         return 3
     print(json.dumps(result, ensure_ascii=False, indent=2))

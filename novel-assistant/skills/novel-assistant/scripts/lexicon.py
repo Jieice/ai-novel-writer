@@ -19,6 +19,8 @@ def storage():
         CREATE TABLE IF NOT EXISTS boards (site TEXT PRIMARY KEY, day TEXT, titles TEXT);
         CREATE TABLE IF NOT EXISTS sightings (title TEXT, site TEXT, day TEXT, PRIMARY KEY(title,site));
         CREATE TABLE IF NOT EXISTS voices (book TEXT, name TEXT, role TEXT, note TEXT, PRIMARY KEY(book,name));
+        CREATE TABLE IF NOT EXISTS era_packages (book TEXT, name TEXT, enabled INTEGER, payload TEXT,
+            PRIMARY KEY(book,name));
         CREATE TABLE IF NOT EXISTS story_years (book TEXT, n INTEGER, year INTEGER, PRIMARY KEY(book,n));
         CREATE TABLE IF NOT EXISTS packs (title TEXT PRIMARY KEY, summary TEXT, tags TEXT, source TEXT);
         CREATE TABLE IF NOT EXISTS periods (title TEXT, manual INTEGER, first INTEGER, last INTEGER,

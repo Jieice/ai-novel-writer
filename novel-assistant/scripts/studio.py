@@ -9,7 +9,8 @@ import sqlite3
 from threading import Lock, Thread, Timer
 
 from export import export
-from review import inspect_text
+from review import inspect_chapter
+import era_audit
 import memory as m
 import model_api as ai
 import slang
@@ -98,6 +99,8 @@ def dispatch(root, data, models=None):
         result = load(root, n)
         result['models'] = sorted((models or {}).keys())
         return result
+    if isinstance(op, str) and op.startswith('era_'):
+        return era_audit.manage(root, data)
     if op == 'voice_samples':
         return dict(rows=voice_stats.samples(root, n, data['name']))
     if op == 'import_terms':
@@ -111,7 +114,7 @@ def dispatch(root, data, models=None):
         before = None if data.get('whole') is True else n
         return m.search(root, data['query'], before, data.get('offset', 0))
     if op == 'check':
-        return inspect_text(data['body'], n)
+        return inspect_chapter(root, data['body'], n)
     if op == 'export':
         return dict(path=str(export(root, n)))
     if op == 'preview':

@@ -91,6 +91,7 @@ class Launcher:
 def self_test(app):
     client = build_opener(ProxyHandler({}))
     with tempfile.TemporaryDirectory() as tmp:
+        os.environ['NOVEL_SLANG_DIR'] = tmp
         book = Path(tmp) / '测试作品'
         for new in (True, False):
             app.start(book, new)
@@ -103,8 +104,16 @@ def self_test(app):
                 req = Request(app.url + 'book', json.dumps(probe).encode(),
                               {'Content-Type': 'application/json', 'Origin': app.url.rstrip('/')})
                 with client.open(req, timeout=10) as result:
-                    if '用梗强度' not in json.load(result)['text']:
+                    expected = '用梗强度' if new else '公元 2008 年'
+                    if expected not in json.load(result)['text']:
                         raise ValueError('写作要求预览失败')
+                for task in [dict(op='year_save', n=1, bookYear=2008), dict(op='check', n=1, body='他打开微信。')]:
+                    req = Request(app.url + 'book', json.dumps(task).encode(),
+                                  {'Content-Type': 'application/json', 'Origin': app.url.rstrip('/')})
+                    with client.open(req, timeout=10) as result:
+                        report = json.load(result)
+                        if task['op'] == 'check' and report['era']['hits'][0]['title'] != '微信':
+                            raise ValueError('年代检查失败')
                 data = dict(op='save', n=1, revision=0, body='水落石出。', facts={}) if new else dict(op='load')
                 req = Request(app.url + 'book', json.dumps(data).encode(),
                               {'Content-Type':'application/json', 'Origin':app.url.rstrip('/')})

@@ -1,0 +1,174 @@
+{
+  "name": "数码与网络生活",
+  "version": 1,
+  "items": [
+    {
+      "title": "腾讯QQ",
+      "year": 1999,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q857640"
+    },
+    {
+      "title": "支付宝",
+      "year": 2004,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q493556"
+    },
+    {
+      "title": "QQ空间",
+      "year": 2005,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q986608"
+    },
+    {
+      "title": "优酷",
+      "year": 2006,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q151135"
+    },
+    {
+      "title": "iPhone",
+      "year": 2007,
+      "event": "公布",
+      "source": "https://www.apple.com/newsroom/2007/01/09Apple-Reinvents-the-Phone-with-iPhone/"
+    },
+    {
+      "title": "哔哩哔哩",
+      "year": 2009,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q3077586"
+    },
+    {
+      "title": "Windows 7",
+      "year": 2009,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q11215"
+    },
+    {
+      "title": "爱奇艺",
+      "year": 2010,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q15913890"
+    },
+    {
+      "title": "iPad",
+      "year": 2010,
+      "event": "公布",
+      "source": "https://www.apple.com/newsroom/2010/01/27Apple-Launches-iPad/"
+    },
+    {
+      "title": "微信",
+      "year": 2011,
+      "source": "https://cloud.tencent.com/developer/article/1601025",
+      "event": "上线"
+    },
+    {
+      "title": "知乎",
+      "year": 2011,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q15898172"
+    },
+    {
+      "title": "微信朋友圈",
+      "year": 2012,
+      "source": "https://cloud.tencent.com/developer/article/1601025",
+      "event": "上线"
+    },
+    {
+      "title": "发朋友圈",
+      "year": 2012,
+      "source": "https://cloud.tencent.com/developer/article/1601025",
+      "event": "上线"
+    },
+    {
+      "title": "刷朋友圈",
+      "year": 2012,
+      "source": "https://cloud.tencent.com/developer/article/1601025",
+      "event": "上线"
+    },
+    {
+      "title": "滴滴出行",
+      "year": 2012,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q21190510"
+    },
+    {
+      "title": "百度网盘",
+      "year": 2012,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q17150417"
+    },
+    {
+      "title": "微信支付",
+      "year": 2013,
+      "source": "https://cloud.tencent.com/developer/article/1601025",
+      "event": "上线"
+    },
+    {
+      "title": "小红书",
+      "year": 2013,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q55637991"
+    },
+    {
+      "title": "微信红包",
+      "year": 2014,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q19646485"
+    },
+    {
+      "title": "Apple Watch",
+      "year": 2014,
+      "event": "公布",
+      "source": "https://www.apple.com/newsroom/2014/09/09Apple-Unveils-Apple-Watch-Apples-Most-Personal-Device-Ever/"
+    },
+    {
+      "title": "拼多多",
+      "year": 2015,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q47015652"
+    },
+    {
+      "title": "Windows 10",
+      "year": 2015,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q18168774"
+    },
+    {
+      "title": "抖音",
+      "year": 2016,
+      "event": "创立",
+      "source": "https://www.wikidata.org/wiki/Q65924658"
+    },
+    {
+      "title": "AirPods",
+      "year": 2016,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q26936286"
+    },
+    {
+      "title": "微信小程序",
+      "year": 2017,
+      "source": "https://static.www.tencent.com/uploads/2019/12/18/40031d648036adce5b4227a7db6e92d2.pdf#page=22",
+      "event": "上线"
+    },
+    {
+      "title": "iPhone X",
+      "year": 2017,
+      "event": "公布",
+      "source": "https://www.apple.com/newsroom/2017/09/the-future-is-here-iphone-x/"
+    },
+    {
+      "title": "Windows 11",
+      "year": 2021,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q107269746"
+    },
+    {
+      "title": "ChatGPT",
+      "year": 2022,
+      "event": "发布",
+      "source": "https://www.wikidata.org/wiki/Q115564437"
+    }
+  ]
+}

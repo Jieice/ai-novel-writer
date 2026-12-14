@@ -253,6 +253,7 @@ function yearFields() {
 el('year-save').onclick = () => styleAction(async () => {
   if (!el('book-year').reportValidity() || !el('chapter-year').reportValidity()) return
   library = await api('year_save',yearFields())
+  clearEra()
   page.year = library.year
   termOffset = 0
   el('term-query').value = ''
@@ -408,6 +409,7 @@ function previewStyle(apply) {
 el('style-check').onclick = () => previewStyle(false)
 el('style-apply').onclick = () => previewStyle(true)
 function render(data) {
+  clearEra()
   if (page?.number !== data.number) style = null
   resetSearch()
   el('whole').checked = false
@@ -579,6 +581,7 @@ el('accept').onclick = () => {
     put('notice', '正文在生成后发生变化，请重新生成预览。')
     return
   }
+  clearEra()
   const {body, start, end, mode, text} = pendingWrite
   if (mode === '润色') {
     el('body').value = body.slice(0, start) + text + body.slice(end)
@@ -600,6 +603,7 @@ el('accept').onclick = () => {
 document.oninput = event => {
   if (!event.target.matches('textarea')) return
   dirty = true
+  if (event.target.id === 'body') clearEra()
   if (event.target.id === 'body' && pendingWrite) {
     pendingWrite = null
     el('accept').disabled = true
@@ -614,8 +618,150 @@ el('save').onclick = () => run(async () => {
   if (el('summary').value) facts.摘要 = el('summary').value
   render(await api('save', {body:el('body').value, facts}))
 })
+const eraPanel = el('era-panel')
+let eraPacks = []
+function clearEra() {
+  el('era-report').hidden = true
+  el('era-report').replaceChildren()
+}
+function eraNetwork() { el('era-find').disabled = !el('era-online').checked }
+el('era-online').onchange = eraNetwork
+eraPanel.onclose = () => { el('era-online').checked = false; eraNetwork() }
+el('era-close').onclick = () => eraPanel.close()
+el('era-year').onclick = () => { eraPanel.close(); el('open-style').click() }
+el('era-check').onclick = () => { eraPanel.close(); el('check').click() }
+async function eraAction(work) {
+  await run(async () => {
+    put('era-info','')
+    try { await work() } catch(e) { put('era-info',e.message) }
+  })
+  eraNetwork()
+}
+function eraChoice(entry) {
+  const button = node('button',entry.title + ' · ' + entry.year + ' 年' + entry.event)
+  button.append(node('span',[entry.description,entry.source].filter(Boolean).join(' · ')))
+  button.onclick = () => {
+    el('era-term').value = entry.title
+    el('era-date').value = entry.year
+    el('era-event').value = entry.event
+    el('era-source').value = entry.source
+    el('era-term').focus()
+    put('era-info','请核对名称、事件和时间，再存入本书。')
+  }
+  return button
+}
+function showPacks(data) {
+  eraPacks = data.packs
+  put('era-label',data.year ? '第' + page.number + '章 · ' + data.year + ' 年' : '本章尚未设置年份')
+  el('era-view').hidden = true
+  el('era-entries').replaceChildren()
+  el('era-packs').replaceChildren()
+  for (const {name,version,count,enabled,builtin} of eraPacks) {
+    const row = node('div','')
+    row.className = 'pack-controls'
+    row.append(node('strong',name + ' · v' + version + ' · ' + count + ' 条' + (enabled ? '' : ' · 已停用')))
+    function add(label,action) {
+      const button = node('button',label)
+      button.onclick = () => eraAction(action)
+      row.append(button)
+    }
+    add('查看',async () => {
+      const pack = await api('era_export',{name})
+      el('era-entries').replaceChildren(...pack.items.map(eraChoice))
+      put('era-view-label',name + ' · 点选可填写采集表单')
+      el('era-view').hidden = false
+      el('era-view').open = true
+      el('era-view').scrollIntoView({block:'nearest'})
+    })
+    add(enabled ? '停用' : '启用', () => changePacks('era_toggle',{name,enabled:!enabled}))
+    add('导出',async () => {
+      const pack = await api('era_export',{name})
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(pack,null,2)],{type:'application/json'}))
+      a.download = name + '-v' + pack.version + '.json'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href),1000)
+    })
+    if (!builtin) add('移除',async () => {
+      if (confirm('从本书移除「' + name + '」及全部记录？如需保留，请先导出。')) await changePacks('era_remove',{name,version})
+    })
+    el('era-packs').append(row)
+  }
+}
+async function changePacks(op,fields) {
+  showPacks(await api(op,fields))
+  clearEra()
+  put('era-info','本书资料已更新，点击「检查本章」查看结果。')
+}
+el('open-era').onclick = () => run(async () => {
+  showPacks(await api('era_list'))
+  put('era-info','')
+  eraPanel.showModal()
+  eraPanel.scrollTop = 0
+})
+el('era-import').onclick = () => eraAction(async () => {
+  const file = el('era-file').files[0]
+  if (!file || file.size > 8 * 1024 * 1024) throw Error('请选择 8 MiB 以内的年代资料 JSON 文件')
+  let pack
+  try { pack = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())) }
+  catch { throw Error('文件应为 UTF-8 JSON 格式') }
+  if (typeof pack?.name !== 'string') throw Error('请检查资料包名称 name')
+  const old = eraPacks.find(p => p.name === pack.name.trim())
+  if (old && !confirm('用新版本替换「' + old.name + '」的所有记录？建议先导出旧版。')) return
+  await changePacks('era_import',{pack,version:old?.version})
+  el('era-file').value = ''
+})
+el('era-find').onclick = () => eraAction(async () => {
+  if (!el('era-online').checked) return
+  put('era-info','正在查询 Wikidata…')
+  el('era-choices').replaceChildren()
+  const {rows} = await api('era_lookup',{online:true,keyword:el('era-query').value.trim()})
+  el('era-choices').replaceChildren(...rows.map(eraChoice))
+  put('era-info',rows.length ? '点选需要的记录，注意核对不同地区和平台。' : '未查到年份，请换个名称或手动填写。')
+})
+el('era-form').onsubmit = e => {
+  e.preventDefault()
+  eraAction(async () => {
+    const item = {title:el('era-term').value.trim(),year:Number(el('era-date').value),event:el('era-event').value.trim(),source:el('era-source').value.trim()}
+    const old = eraPacks.find(p => p.name === '本书采集')
+    if (old) {
+      const current = await api('era_export',{name:old.name})
+      if (current.items.some(r => r.title.toLowerCase() === item.title.toLowerCase()) && !confirm('替换本书已有的「' + item.title + '」记录？')) return
+    }
+    await changePacks('era_collect',{item,version:old?.version || 0})
+    el('era-form').reset()
+  })
+}
+function eraReport(era,body) {
+  clearEra()
+  const report = el('era-report')
+  report.hidden = false
+  if (!era.year) return put('era-report','尚未检查年代。请在「口吻与热梗」设置年份。')
+  const summary = era.truncated ? '仅显示前 50 处' : era.hits.length ? era.hits.length + ' 处待复核' : '已启用的资料中未发现晚于本章的记录'
+  report.append(node('strong',era.year + ' 年 · ' + summary))
+  const close = node('button','收起')
+  close.onclick = clearEra
+  report.append(' ', close)
+  for (const hit of era.hits) {
+    const label = hit.kind === '用语' ? '用语待核对' : '早于记录'
+    const link = node('button','第 ' + hit.line + ' 行 · ' + hit.title + ' · ' + label)
+    link.append(node('span',hit.excerpt),node('span',hit.year + ' 年' + hit.event + ' · ' + hit.pack + ' · ' + hit.source))
+    link.onclick = () => {
+      const field = el('body')
+      if (field.value !== body) return clearEra()
+      // Python 用码点计数，浏览器选区以 UTF-16 为单位。
+      const chars = Array.from(body.slice(0,hit.end * 2))
+      const start = chars.slice(0,hit.start).join('').length
+      field.focus()
+      field.setSelectionRange(start,start+chars.slice(hit.start,hit.end).join('').length)
+    }
+    report.append(link)
+  }
+}
 el('check').onclick = () => run(async () => {
-  const result = await api('check', {body:el('body').value})
+  const body = el('body').value
+  const result = await api('check',{body})
+  eraReport(result.era,body)
   put('notice', [...result.errors, ...result.notes, ...page.issues].join('\n') || '未发现格式问题')
 })
 el('export').onclick = () => run(async () => {
