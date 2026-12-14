@@ -68,3 +68,10 @@ dialog{width:min(920px,94vw);border:none;border-radius:12px;color:inherit;paddin
 #style-info{color:#99572a}#style-preview:not(:empty){padding:10px 14px;margin:10px 0;background:#eff5f0;border-radius:8px;white-space:pre-wrap}
 #style-panel>.voice-row{border-top:1px solid var(--line);padding-top:14px;margin-top:10px}
 @media(max-width:700px){.style-grid{display:block}.style-grid section+section{margin-top:18px}#style-panel{padding:16px}.tools{flex-wrap:wrap}.tools button{font-size:13px}#style-panel>.voice-row button{font-size:13px;padding:7px 10px}}
+
+.era-row{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-top:12px;font-size:13px}
+.era-row input{display:block;width:106px;border:1px solid #bbcfc6;padding:8px;border-radius:7px;margin-top:4px}
+#era-state{color:var(--sea);align-self:center}#samples{max-height:160px;overflow:auto;font-size:13px;overflow-wrap:anywhere}
+#term-list label{margin:0;flex:1;min-width:0}#term-list>div{display:flex;align-items:center;background:#eff5f0;border-radius:8px;padding-right:6px;margin:7px 0}
+#term-list button{flex:none;font-size:12px}#term-list .dates{color:var(--sea);font-weight:600}
+#picked button{margin:4px}#pack-status{font-size:12px;overflow-wrap:anywhere}.style-grid summary{cursor:pointer;font-size:13px;margin:8px 0}

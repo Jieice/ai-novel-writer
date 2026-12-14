@@ -46,6 +46,9 @@ def init(root, genre, pov):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='cmd', required=True)
+    terms = sub.add_parser('import-terms', help='分批导入本地 JSONL 年代词库')
+    terms.add_argument('file', type=Path)
+    terms.add_argument('--skip', type=int, default=0, help='跳过已导入行数')
     create = sub.add_parser('init', help='创建新书')
     create.add_argument('root', type=Path)
     create.add_argument('--genre', choices=GENRES, default='通用')
@@ -94,7 +97,10 @@ def main():
         return serve(a.root, a.port, models, timeout)
     if getattr(a, 'number', 1) < 1:
         parser.error('章号必须大于零')
-    if a.cmd == 'init':
+    if a.cmd == 'import-terms':
+        from lexicon import import_file
+        result = import_file(a.file, a.skip)
+    elif a.cmd == 'init':
         result = init(a.root, a.genre, a.pov)
     elif a.cmd == 'backup':
         result = archives.backup(a.root)

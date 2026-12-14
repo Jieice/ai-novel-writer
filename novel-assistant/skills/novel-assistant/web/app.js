@@ -130,10 +130,12 @@ const stylePanel = el('style-panel')
 let style = null, library, picked
 function updateStyle(value) {
   style = value
-  el('style-state').hidden = !style
-  put('style-state', style ? [style.speaker, '用梗 · ' + style.level, ...style.terms].filter(Boolean).join(' / ') : '')
+  el('style-state').hidden = !style && !page?.year
+  put('style-state', [page?.year && page.year + ' 年', style?.speaker, style?.samples?.length && '语言指纹', style && '用梗 · ' + style.level, ...(style?.terms || [])].filter(Boolean).join(' / '))
 }
+let termOffset = 0, searchId = 0, searchTimer
 function loadVoice() {
+  el('samples').replaceChildren()
   const voice = library.voices.find(v => v.name === el('speaker').value)
   el('voice-name').value = voice?.name || ''
   el('voice-role').value = voice?.role || '随原文'
@@ -145,16 +147,29 @@ function showVoices(name) {
   if (library.voices.some(v => v.name === name)) el('speaker').value = name
   loadVoice()
 }
+function termFields(offset = 0) {
+  return {offset,query:el('term-query').value.trim(),allYears:el('show-all').checked}
+}
+async function searchTerms(offset = 0) {
+  const id = ++searchId
+  try {
+    const result = await api('slang', termFields(offset))
+    if (id !== searchId || !stylePanel.open) return
+    termOffset = offset
+    library = result
+    showLibrary()
+  } catch(e) { if (id === searchId) put('style-info',e.message) }
+}
 function filterTerms() {
-  const q = el('term-query').value.trim().toLowerCase()
   const list = el('term-list')
   list.replaceChildren()
-  const visible = library.terms.filter(t => picked.has(t.title) || [t.title,t.tags,t.summary].some(s => s.toLowerCase().includes(q)))
-  visible.sort((a,b) => Number(picked.has(b.title))-Number(picked.has(a.title)) ||
-    Number(b.title.toLowerCase() === q)-Number(a.title.toLowerCase() === q) || Number(b.hot)-Number(a.hot))
-  for (const term of visible) {
+  put('term-page', '第 ' + (1 + termOffset / library.pageSize) + ' 页')
+  el('term-prev').hidden = !termOffset
+  el('term-next').hidden = !library.more
+  for (const term of library.terms) {
     const label = node('label',''), box = document.createElement('input')
     box.type = 'checkbox'
+    box.disabled = !term.fits
     box.checked = picked.has(term.title)
     box.setAttribute('aria-label',term.title)
     box.onchange = () => {
@@ -171,22 +186,46 @@ function filterTerms() {
     }
     label.append(box, node('strong',term.title),node('p',term.summary),
       node('span',[term.source,term.updated && '词条更新 ' + term.updated,term.heat].filter(Boolean).join(' · ')),node('span',term.tags))
-    list.append(label)
+    const dates = node('span', [term.periods,term.evidence,!term.fits && '不匹配本章年份'].filter(Boolean).join(' · '))
+    dates.className = 'dates'
+    label.append(dates)
+    const row = node('div',''), edit = node('button','改流行期')
+    edit.onclick = () => {
+      const periods = prompt('修改「' + term.title + '」的流行期，适用于本机各书。可填 2010-2012，2018。清空恢复默认。',term.periods)
+      if (periods === null) return
+      styleAction(async () => {
+        library = await api('period_save',{...termFields(),title:term.title,periods})
+        termOffset = 0
+        picked.delete(term.title)
+        if (style?.terms.includes(term.title)) updateStyle(null)
+        showLibrary()
+        put('style-info',library.notice)
+      })
+    }
+    row.append(label,edit)
+    list.append(row)
   }
-  if (!visible.length) put('term-list','本地暂无匹配，试试别的说法。')
+  if (!library.terms.length) put('term-list',library.year ? '本年暂无匹配。可查看其他年份，核对后再改流行期。' : '本地暂无匹配，试试别的说法。')
 }
 function showPicked() {
-  put('picked', picked.size ? '已选 ' + [...picked].join('、') : '')
+  put('picked', picked.size ? '已选 ' : '')
+  for (const title of picked) {
+    const remove = node('button',title + ' ×')
+    remove.onclick = () => { picked.delete(title); filterTerms(); showPicked() }
+    el('picked').append(remove)
+  }
   put('style-preview','')
 }
 function showLibrary() {
+  put('era-state', library.year ? '本章用 ' + library.year + ' 年的词' : '未限定年份')
+  el('show-all-row').hidden = !library.year
   el('hot-list').replaceChildren()
   el('hotboards').hidden = !library.boards.length
   for (const board of library.boards) {
     el('hot-list').append(node('strong',board.site + ' · ' + board.day))
     for (const title of board.titles) {
       const button = node('button',title)
-      button.onclick = () => { el('term-query').value = title.slice(0,40); filterTerms() }
+      button.onclick = () => { el('term-query').value = title.slice(0,40); searchTerms() }
       el('hot-list').append(button)
     }
   }
@@ -196,10 +235,90 @@ function showLibrary() {
 function networkControls() {
   el('lookup').disabled = el('refresh-terms').disabled = !el('online').checked
 }
-stylePanel.onclose = () => { el('online').checked = false; networkControls() }
+stylePanel.onclose = () => { clearTimeout(searchTimer); searchId++; el('online').checked = false; networkControls() }
 stylePanel.oninput = () => {put('style-preview','');put('style-info','')}
 el('online').onchange = networkControls
-el('term-query').oninput = filterTerms
+el('term-query').oninput = () => {
+  clearTimeout(searchTimer)
+  searchId++
+  searchTimer = setTimeout(() => searchTerms(),200)
+}
+el('term-prev').onclick = () => searchTerms(Math.max(0,termOffset-library.pageSize))
+el('term-next').onclick = () => searchTerms(termOffset+library.pageSize)
+el('show-all').onchange = () => searchTerms()
+function yearFields() {
+  const read = id => el(id).value === '' ? null : Number(el(id).value)
+  return {bookYear:read('book-year'),chapterYear:read('chapter-year')}
+}
+el('year-save').onclick = () => styleAction(async () => {
+  if (!el('book-year').reportValidity() || !el('chapter-year').reportValidity()) return
+  library = await api('year_save',yearFields())
+  page.year = library.year
+  termOffset = 0
+  el('term-query').value = ''
+  el('show-all').checked = false
+  picked.clear()
+  updateStyle(style && {...style,terms:[]})
+  showLibrary()
+  put('style-info', library.notice + '，已清空手选词。')
+})
+async function analyze(chosen) {
+  const name = el('speaker').value
+  if (!name || name !== el('voice-name').value.trim()) throw Error('请先保存人物口吻')
+  const {rows} = await api('voice_samples',{name})
+  put('samples',rows.length ? '可取消不合适的台词，预览时重新统计。' : '前文未找到明确台词，例如，阿禾说：“走吧。”')
+  for (const row of rows) {
+    const label = node('label',''), box = document.createElement('input')
+    box.type = 'checkbox'
+    box.value = row.id
+    box.checked = !chosen || chosen.includes(row.id)
+    label.append(box, ' 第' + row.chapter + '章 · ' + row.text)
+    el('samples').append(label)
+  }
+  if (chosen?.some(id => !rows.some(r => r.id === id))) put('style-info','前文有变，已取消旧样本，请重新核对。')
+  put('style-preview','')
+}
+el('analyze').onclick = () => styleAction(() => analyze())
+el('import-pack').onclick = () => styleAction(async () => {
+  const file = el('pack').files[0]
+  if (!file) throw Error('请先选择 JSONL 文件')
+  let batch = [], count = 0, tail = ''
+  const flush = async () => {
+    if (!batch.length) return
+    const {imported} = await api('import_terms',{rows:batch})
+    count += imported
+    batch = []
+    put('pack-status','已提交 ' + count + ' 行')
+  }
+  const add = line => {
+    try { batch.push(JSON.parse(line)) }
+    catch { throw Error('第 ' + (count + batch.length + 1) + ' 行 JSON 无效') }
+  }
+  put('pack-status','正在导入')
+  const reader = file.stream().pipeThrough(new TextDecoderStream('utf-8',{fatal:true})).getReader()
+  try {
+    while (true) {
+      const {value,done} = await reader.read()
+      if (done) break
+      const lines = (tail + value).split('\n')
+      tail = lines.pop()
+      if (tail.length > 65536) throw Error('词条行过长，请检查文件格式')
+      for (const line of lines) {
+        add(line)
+        if (batch.length === 1000) await flush()
+      }
+    }
+    if (tail) add(tail)
+    await flush()
+    put('pack-status','完成，共处理 ' + count + ' 行')
+  } catch(e) {
+    put('pack-status','导入中断，已提交 ' + count + ' 行')
+    throw e
+  } finally {
+    await reader.cancel()
+    await searchTerms()
+  }
+})
 el('speaker').onchange = loadVoice
 el('level').onchange = () => {
   picked = new Set([...picked].slice(0,el('level').selectedIndex))
@@ -207,7 +326,11 @@ el('level').onchange = () => {
   filterTerms()
 }
 el('open-style').onclick = () => run(async () => {
+  termOffset = 0
+  el('show-all').checked = false
   library = await api('slang')
+  el('book-year').value = library.bookYear ?? ''
+  el('chapter-year').value = library.chapterYear ?? ''
   picked = new Set(style?.terms || [])
   el('term-query').value = ''
   el('period-row').hidden = !library.period
@@ -217,12 +340,15 @@ el('open-style').onclick = () => run(async () => {
   put('style-info','')
   el('voice-role').replaceChildren(...library.roles.map(name => new Option(name,name)))
   showVoices(style?.speaker)
+  if (style?.samples?.length && el('speaker').value) await analyze(style.samples)
   showLibrary()
   stylePanel.showModal()
   stylePanel.scrollTop = 0
 })
 el('style-close').onclick = () => stylePanel.close()
 async function styleAction(task) {
+  clearTimeout(searchTimer)
+  searchId++
   await run(async () => {
     try { await task() } catch(e) { put('style-info',e.message) }
   })
@@ -234,7 +360,8 @@ function refreshTerms(lookup) {
   if (lookup && !keyword) return put('style-info','请先输入要查询的词。')
   styleAction(async () => {
     put('style-info','正在查询公开资料……')
-    library = await api('slang_refresh',{online:true,keyword})
+    termOffset = 0
+    library = await api('slang_refresh',{...termFields(),query:keyword,online:true,keyword})
     put('style-info',library.notice)
     if (!lookup) el('term-query').value = ''
     showLibrary()
@@ -246,7 +373,7 @@ function saveVoice(remove) {
   const name = remove ? el('speaker').value : el('voice-name').value.trim()
   if (remove && !confirm('删除「' + name + '」的口吻？')) return
   styleAction(async () => {
-    library = await api(remove ? 'voice_delete' : 'voice_save', {name,role:el('voice-role').value,note:el('voice-note').value})
+    library = await api(remove ? 'voice_delete' : 'voice_save', {...termFields(termOffset),name,role:el('voice-role').value,note:el('voice-note').value})
     if (remove && style?.speaker === name) updateStyle({...style,speaker:''})
     showVoices(remove ? '' : name)
     put('style-info', library.notice)
@@ -264,7 +391,10 @@ function previewStyle(apply) {
   const modern = el('modern').checked
   const level = el('level').value
   if (library.period && !modern && level !== '关闭') return put('style-info','当前题材默认保留时代用语，请关闭用梗或勾选允许现代网络梗。')
-  const value = {speaker,level,modern,terms:[...picked]}
+  const {bookYear,chapterYear} = yearFields()
+  if (library.bookYear !== bookYear || library.chapterYear !== chapterYear) return put('style-info','请先保存年份。')
+  const samples = [...el('samples').querySelectorAll('input:checked')].map(box => box.value)
+  const value = {speaker,level,modern,terms:[...picked],samples}
   styleAction(async () => {
     const body = el('body')
     const selection = el('mode').value === '润色' && body.value.slice(body.selectionStart,body.selectionEnd)
@@ -278,11 +408,12 @@ function previewStyle(apply) {
 el('style-check').onclick = () => previewStyle(false)
 el('style-apply').onclick = () => previewStyle(true)
 function render(data) {
-  if (page?.number !== data.number) updateStyle(null)
+  if (page?.number !== data.number) style = null
   resetSearch()
   el('whole').checked = false
   const models = data.models ?? page?.models ?? []
   page = data
+  updateStyle(style)
   showModels({...data, models})
   dirty = false
   pendingWrite = null
@@ -438,7 +569,9 @@ el('generate').onclick = () => run(async () => {
   if (!text.trim()) throw Error('模型没有生成内容')
   el('preview').value = text
   pendingWrite = {body, start, end, mode, text}
-  put('write-status', (mode === '润色' ? '采纳将替换原选段。' : '采纳将追加到章末。') + '请核对人物和情节，采纳后仍需保存。')
+  const repeated = mode === '润色' && (body.slice(0,start).trimEnd().endsWith(text.trim()) || body.slice(end).trimStart().startsWith(text.trim()))
+  const note = repeated ? '预览与相邻正文重复，采纳会保留两份。' : '请核对人物和情节，采纳后仍需保存。'
+  put('write-status', (mode === '润色' ? '采纳将替换原选段。' : '采纳将追加到章末。') + note)
 }, true)
 el('accept').onclick = () => {
   if (!pendingWrite || busy) return

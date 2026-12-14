@@ -43,6 +43,10 @@
 </form></dialog>
 <dialog id="style-panel" aria-labelledby="style-title">
 <div class="style-head"><h2 id="style-title">口吻与热梗</h2><span id="book-genre"></span><button id="style-close">关闭</button></div>
+<div class="era-row">
+<label>全书年份<input type="number" id="book-year" min="1" max="9999" placeholder="不限"></label>
+<label>本章年份<input type="number" id="chapter-year" min="1" max="9999" placeholder="沿用全书"></label>
+<button id="year-save">保存年份</button><strong id="era-state"></strong></div>
 <div class="style-grid">
 <section><h2>人物口吻</h2>
 <label>本书人物<select id="speaker"></select></label>
@@ -50,6 +54,9 @@
 <label>说话习惯<select id="voice-role"></select></label>
 <label>补充说明<input id="voice-note" maxlength="180" placeholder="例如，紧张时爱反问"></label>
 <div class="voice-row"><button id="voice-delete">删除</button><button id="voice-save">保存人物口吻</button></div>
+<h2>人物语言指纹</h2>
+<p>仅分析前文明确标注说话人的台词。勾选的样本用于本地统计，生成时发送统计结果。</p>
+<button id="analyze">分析前文台词</button><div id="samples"></div>
 <h2>用梗强度</h2>
 <select id="level" aria-label="用梗强度"><option>关闭</option><option value="自然">自然 · 最多 1 处</option><option value="活跃">活跃 · 最多 2 处</option><option value="高强度">高强度 · 最多 3 处</option></select>
 <label id="period-row" hidden><input type="checkbox" id="modern"> 允许本书使用现代网络梗</label>
@@ -61,7 +68,12 @@
 <div class="voice-row"><button id="lookup" disabled>联网查词</button><button id="refresh-terms" disabled>更新词库与热榜</button></div>
 <p>查词只将输入的关键词发给梗百科。更新会读取梗百科、B 站和贴吧公开榜单，不发送书稿。</p>
 <details id="hotboards"><summary>查看热榜</summary><div id="hot-list"></div></details>
-<div id="term-list"></div><div id="picked"></div>
+<label id="show-all-row"><input type="checkbox" id="show-all"> 查看其他年份和年代待考的词</label>
+<div id="term-list"></div>
+<div class="voice-row"><button id="term-prev">上一页</button><span id="term-page"></span><button id="term-next">下一页</button></div>
+<div id="picked"></div>
+<details><summary>导入本地词库</summary><p>选择 UTF-8 JSONL 文件，每行填写 title、summary、source，可选 tags、periods。同名导入词会更新，作者修订保留。请只导入可信的词库。</p>
+<input type="file" id="pack" accept=".jsonl,.ndjson" aria-label="本地词库文件"><button id="import-pack">分批导入</button><span id="pack-status"></span></details>
 </section></div>
 <div id="style-info" role="status"></div><div id="style-preview"></div>
 <div class="voice-row"><button id="style-check">预览写作要求</button><button class="primary" id="style-apply">应用到本章</button></div>

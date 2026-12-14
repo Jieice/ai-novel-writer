@@ -13,6 +13,8 @@ from review import inspect_text
 import memory as m
 import model_api as ai
 import slang
+import lexicon
+import voice_stats
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
 WRITE_TIMEOUT = 180
@@ -64,7 +66,7 @@ def prepare_write(root, data, models):
             if mode == '润色' else '基于正文续写本章，只输出新增正文，不重复已有正文，也不提前引用后文信息。')
     packet = dict(章号=n, 模式=mode, 任务=task, 写前记忆=context, 选段=selection,
                   正文=body, 要求=instruction)
-    style = slang.guidance(root, data.get('style'), selection or body[-500:], context['previous'])
+    style = slang.guidance(root, data.get('style'), selection or body[-500:], context['previous'], n)
     if style:
         packet['要求'] = (style + '\n' + instruction).strip()
     return models[model], packet
@@ -80,7 +82,9 @@ def load(root, n):
         if not row and n != latest + 1:
             raise ValueError('请重新载入目录')
         report = m.replay(db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n,)), writing=n)
-    return dict(title=root.name, chapters=chapters, number=n, history=m.history(root, n),
+    with lexicon.storage() as db:
+        year = lexicon.story(db, str(root.resolve()), n)['year']
+    return dict(year=year, title=root.name, chapters=chapters, number=n, history=m.history(root, n),
                 revision=row['id'] if row else 0, body=row['body'] if row else '',
                 facts=json.loads(row['facts']) if row else {}, **report)
 
@@ -94,10 +98,15 @@ def dispatch(root, data, models=None):
         result = load(root, n)
         result['models'] = sorted((models or {}).keys())
         return result
-    if op in ('slang', 'slang_refresh', 'voice_save', 'voice_delete'):
+    if op == 'voice_samples':
+        return dict(rows=voice_stats.samples(root, n, data['name']))
+    if op == 'import_terms':
+        with lexicon.storage() as db:
+            return dict(imported=lexicon.import_rows(db, data['rows']))
+    if op in ('year_save', 'period_save', 'slang', 'slang_refresh', 'voice_save', 'voice_delete'):
         return slang.manage(root, data)
     if op == 'style_preview':
-        return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], m.context(root, n)['previous']))
+        return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], m.context(root, n)['previous'], n))
     if op == 'search':
         before = None if data.get('whole') is True else n
         return m.search(root, data['query'], before, data.get('offset', 0))
