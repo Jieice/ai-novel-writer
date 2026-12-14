@@ -20,3 +20,5 @@ description: 管理中文小说项目，开新书、规划大纲、续写、审�
 工作台通过 python scripts/novel.py studio 作品目录 启动，单次打开一本作品。
 
 审稿调用本地模型前确认用户明确要求，传入本地配置文件，不上传模型 API 或作品正文至第三方。先把审稿结果交作者决定。
+
+大改前用 python scripts/novel.py backup 作品目录，保留返回的压缩包路径。用 python scripts/novel.py recover 压缩包路径 新目录 恢复到独立副本，核对正文和版本记录后再继续写作。

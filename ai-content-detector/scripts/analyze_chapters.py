@@ -4,6 +4,7 @@
 
 import re
 import os
+import argparse
 
 def analyze_ai_features(text):
     results = {}
@@ -61,18 +62,14 @@ def analyze_ai_features(text):
     
     return results
 
-chapters_dir = r'd:\AI\AI小说创作系统\山村小神医\正文卷'
-chapter_files = [
-    '第1章_回村的穷小子.md',
-    '第2章_祖传秘方.md',
-    '第3章_百草灵珠.md',
-    '第4章_百草灵珠.md',
-    '第5章_名声初显.md',
-    '第6章_地契风波.md',
-    '第7章_药铺老板.md',
-    '第8章_风向变了.md',
-    '第9章_暗生情愫.md'
-]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('chapters_dir', help='作品的正文卷目录')
+chapters_dir = parser.parse_args().chapters_dir
+chapter_files = []
+for name in os.listdir(chapters_dir):
+    match = re.match(r'第([1-9][0-9]*)章', name)
+    if match and name.lower().endswith(('.md', '.txt')):
+        chapter_files.append((int(match[1]), name))
 
 print('=' * 60)
 print('AI内容特征分析报告')
@@ -81,9 +78,9 @@ print()
 
 all_results = []
 
-for i, filename in enumerate(chapter_files, 1):
+for i, filename in sorted(chapter_files):
     filepath = os.path.join(chapters_dir, filename)
-    if os.path.exists(filepath):
+    if os.path.isfile(filepath) and not os.path.islink(filepath):
         with open(filepath, 'r', encoding='utf-8') as f:
             text = f.read()
         

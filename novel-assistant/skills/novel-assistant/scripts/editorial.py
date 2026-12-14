@@ -67,7 +67,7 @@ def review(root, n, full=False, models=None, query=''):
         materials = dict(packet)
         if role == '主笔':
             materials['编辑意见'] = results.copy()
-        results[role] = model_call(models, role, dict(角色=role, 指令=prompt + '只给建议，引用原文依据。', 材料=materials))
+        results[role] = model_call(models, role, dict(角色=role, 指令=prompt + '只给建议，引用原文依据。材料未明确的关系、身份和动机应标为推测，不能判定为矛盾。', 材料=materials))
     return results
 
 
@@ -77,13 +77,15 @@ def extract(root, n, models):
               '前提是章前必需状态，知情前提是章前必需认知。认知键用人物/秘密，关系键用甲/乙。'
               '收支是资源到整数增量的映射，期限是伏笔到预计回收章号的映射。'
               '回收的伏笔值写已回收。不能确定的字段省略。')
+    with m.database(root) as db:
+        revision = m.latest_revision(db, n)
     text = chapter(root, n).read_text(encoding='utf-8-sig')
     result = model_call(models, '记录员', dict(指令=prompt, 正文=text, 章前=m.context(root, n)))
     facts = json.loads(result)
     m.validate(facts)
     if not facts:
         raise ValueError('未提取到事实，请检查返回值')
-    return m.save(root, n, facts, expected=text)
+    return m.save(root, n, facts, expected=text, expected_revision=revision)
 
 
 def branch(root, n, dest):
@@ -100,5 +102,5 @@ def branch(root, n, dest):
             path = dest / '正文卷' / chapter(root, row['n']).name
             path.write_text(row['body'], encoding='utf8')
             m.record(db, row['n'], row['body'], json.loads(row['facts']))
-        m.publish_memory(dest, m.overview(db))
+        m.publish_memory(dest, db, m.overview(db))
     return dict(目录=str(dest), 章节数=len(rows))

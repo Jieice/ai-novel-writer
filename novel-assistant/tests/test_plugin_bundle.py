@@ -10,6 +10,18 @@ PYTHON = sys.executable
 
 
 class PluginBundleTest(unittest.TestCase):
+    def test_bundle_matches_source(self):
+        bundle = ROOT / 'skills/novel-assistant'
+        paths = [ROOT / 'SKILL.md', *(ROOT / 'scripts').glob('*.py')]
+        for name in ('web', 'templates'):
+            paths.extend(p for p in (ROOT / name).rglob('*') if p.is_file())
+        for path in paths:
+            if path.name == 'ai_detect_online.py':
+                continue  # 本地可选脚本不随仓库分发。
+            with self.subTest(path=path.name):
+                self.assertEqual(path.read_text(encoding='utf8'),
+                                 (bundle / path.relative_to(ROOT)).read_text(encoding='utf8'))
+
     def test_standalone_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = ROOT / 'skills/novel-assistant'

@@ -6,6 +6,7 @@ import shutil
 import sys
 import sqlite3
 import subprocess
+import archives
 import editorial
 import memory
 
@@ -48,6 +49,10 @@ def main():
     create.add_argument('root', type=Path)
     create.add_argument('--genre', choices=GENRES, default='通用')
     create.add_argument('--pov', default='作者自定')
+    sub.add_parser('backup', help='备份作品').add_argument('root', type=Path)
+    recover = sub.add_parser('recover', help='从作品备份恢复到新目录')
+    recover.add_argument('archive', type=Path)
+    recover.add_argument('dest', type=Path)
     sub.add_parser('sync').add_argument('root', type=Path)
     sub.add_parser('stats').add_argument('root', type=Path)
     for name in ('check', 'export', 'save', 'context', 'history', 'restore', 'branch', 'review', 'extract'):
@@ -83,6 +88,10 @@ def main():
         parser.error('章号必须大于零')
     if a.cmd == 'init':
         result = init(a.root, a.genre, a.pov)
+    elif a.cmd == 'backup':
+        result = archives.backup(a.root)
+    elif a.cmd == 'recover':
+        result = archives.recover(a.archive, a.dest)
     elif a.cmd == 'stats':
         result = editorial.stats(a.root)
     elif a.cmd == 'branch':

@@ -51,21 +51,7 @@ def dispatch(root, data):
         m.save(root, n, revision=revision, restore=data['id'])
     elif op == 'save':
         body, facts = data['body'], data['facts']
-        m.validate(facts)
-        if revision:
-            m.save(root, n, body=body, facts=facts, revision=revision)
-        else:
-            if load(root, n)['revision']:
-                raise ValueError('章节已存在，请重新载入')
-            errors = inspect_text(body, n)['errors']
-            if errors:
-                raise ValueError('，'.join(errors))
-            folder = root / '正文卷'
-            if any(folder.glob(f'第{n}章*')):
-                raise ValueError('本地已有同章文件，请先同步')
-            with (folder / f'第{n}章.md').open('x', encoding='utf8') as f:
-                f.write(body)
-            m.save(root, n, facts)
+        m.save(root, n, body=body, facts=facts, revision=revision)
     else:
         raise ValueError('未知操作')
     return load(root, n)

@@ -1,14 +1,47 @@
 """章节版本和有来源的故事事实。每次重放只读取各章的最后一版。"""
 from contextlib import closing, contextmanager
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
 import tempfile
+from uuid import uuid4
 
 from export import chapter
 from review import inspect_text
+
+
+def snapshot_db(source, dest):
+    # 写事务持有保留锁，另一条连接读取最近一次已提交的快照。
+    with closing(sqlite3.connect(source)) as reader, closing(sqlite3.connect(dest)) as copy:
+        reader.backup(copy)
+        if copy.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+            raise ValueError('数据库备份校验失败')
+
+
+def upgrade(db, path):
+    version = db.execute('PRAGMA user_version').fetchone()[0]
+    if version == 1:
+        return
+    if version != 0:
+        raise ValueError(f'不支持的数据库版本 {version}，请使用匹配的软件版本')
+    if db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone():
+        folder = path.parent / 'backups'
+        folder.mkdir(exist_ok=True)
+        snapshot_db(path, folder / f'pre-v1-{uuid4().hex}.db')
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='versions'").fetchone():
+            raise ValueError('无法识别旧版记忆库')
+    db.execute('''CREATE TABLE IF NOT EXISTS versions(
+        id INTEGER PRIMARY KEY, n INTEGER NOT NULL, body TEXT NOT NULL,
+        facts TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP)''')
+    db.execute('CREATE INDEX IF NOT EXISTS by_chapter ON versions(n,id)')
+    db.execute('''CREATE VIEW IF NOT EXISTS current AS SELECT * FROM versions
+        WHERE id IN (SELECT max(id) FROM versions GROUP BY n)''')
+    db.execute('SELECT id,n,body,facts,created FROM current LIMIT 0')
+    db.execute('CREATE TABLE last_write(token TEXT NOT NULL)')
+    db.execute('PRAGMA user_version=1')
 
 
 @contextmanager
@@ -17,29 +50,89 @@ def database(root):
         raise ValueError('请指定包含正文卷和项目文件的作品目录')
     folder = root / '.novel'
     folder.mkdir(exist_ok=True)
-    with closing(sqlite3.connect(folder / 'story.db')) as db:
+    path = folder / 'story.db'
+    with closing(sqlite3.connect(path)) as db:
         db.row_factory = sqlite3.Row
-        db.executescript('''
-            CREATE TABLE IF NOT EXISTS versions(
-                id INTEGER PRIMARY KEY, n INTEGER NOT NULL, body TEXT NOT NULL,
-                facts TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
-            CREATE INDEX IF NOT EXISTS by_chapter ON versions(n,id);
-            CREATE VIEW IF NOT EXISTS current AS SELECT * FROM versions
-              WHERE id IN (SELECT max(id) FROM versions GROUP BY n);
-        ''')
         with db:
             db.execute('BEGIN IMMEDIATE')
-            yield db
+            upgrade(db, path)
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            recover_files(root, db)
+            try:
+                yield db
+                db.commit()
+            finally:
+                if db.in_transaction:
+                    db.rollback()
+                if (folder / 'pending.json').exists():
+                    db.execute('BEGIN IMMEDIATE')
+                    recover_files(root, db)
 
 
-def replace_text(path, text):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode='w', encoding='utf8') as out:
-        tmp = Path(out.name)
-        out.write(text)
+def read_bytes(path):
+    if path.is_symlink():
+        raise ValueError(f'不支持链接文件 {path.name}')
+    return path.read_bytes() if path.exists() else None
+
+
+def replace_bytes(path, data, expected):
+    tmp = None
     try:
-        os.replace(tmp, path)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            tmp = Path(out.name)
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        if read_bytes(path) != expected:
+            raise ValueError(f'{path.name} 已在别处修改，请重新载入')
+        if expected is None:
+            os.link(tmp, path)
+        else:
+            os.replace(tmp, path)
     finally:
-        tmp.unlink(missing_ok=True)
+        if tmp:
+            tmp.unlink(missing_ok=True)
+
+
+def recover_files(root, db):
+    journal = root / '.novel/pending.json'
+    if not journal.exists():
+        return
+    data = json.loads(journal.read_text(encoding='utf8'))
+    # 提交成功后即使来不及移除日志，也不能把已经提交的文件回滚。
+    if not db.execute('SELECT 1 FROM last_write WHERE token=?', (data['token'],)).fetchone():
+        for entry in reversed(data['files']):
+            path = root / entry['path']
+            if (path != root / '项目文件/连载记忆.md' and not (
+                    path.parent == root / '正文卷' and re.fullmatch(r'第[1-9][0-9]*章.*[.](md|txt)', path.name, re.I))):
+                raise ValueError('无法识别的待恢复文件')
+            current = read_bytes(path)
+            before = bytes.fromhex(entry['before']) if entry['before'] is not None else None
+            if current == before:
+                continue
+            if current is None or sha256(current).hexdigest() != entry['after']:
+                raise ValueError(f'{path.name} 在保存中断后已修改，保留现场，请核对 .novel/pending.json')
+            if before is None:
+                path.unlink()
+            else:
+                replace_bytes(path, before, current)
+    journal.unlink()
+
+
+def publish_files(root, db, changes):
+    changes = [(p, old, new) for p, old, new in changes if old != new]
+    if not changes:
+        return
+    token = uuid4().hex
+    entries = [dict(path=p.relative_to(root).as_posix(), before=old.hex() if old is not None else None,
+                    after=sha256(new).hexdigest()) for p, old, new in changes]
+    db.execute('DELETE FROM last_write')
+    db.execute('INSERT INTO last_write VALUES (?)', (token,))
+    journal = root / '.novel/pending.json'
+    replace_bytes(journal, json.dumps(dict(token=token, files=entries)).encode(), None)
+    for path, before, after in changes:
+        replace_bytes(path, after, before)
 
 
 def validate(facts):
@@ -90,7 +183,7 @@ def overview(db):
     return replay(db.execute('SELECT n,facts FROM current ORDER BY n'))
 
 
-def publish_memory(root, report):
+def publish_memory(root, db, report, changes=()):
     lines = ['# 连载记忆', '', '由章节快照生成，请修改章节事实后重新同步。', '']
     for group, items in report['state'].items():
         lines.extend([f'## {group}', ''])
@@ -101,9 +194,11 @@ def publish_memory(root, report):
     for item in report['timeline']:
         lines.append(f"- 第{item['chapter']}章 {item.get('摘要', '待补摘要')}")
     target = root / '项目文件/连载记忆.md'
-    if target.exists() and not target.read_text(encoding='utf-8-sig').startswith('# 连载记忆\n\n由章节快照生成'):
+    before = read_bytes(target)
+    if before is not None and not before.decode('utf-8-sig').replace(chr(13), '').startswith('# 连载记忆\n\n由章节快照生成'):
         raise ValueError('存在同名手写笔记，请先重命名连载记忆.md')
-    replace_text(target, '\n'.join(lines) + '\n')
+    content = ('\n'.join(lines) + '\n').encode('utf8')
+    publish_files(root, db, [*changes, (target, before, content)])
 
 
 def record(db, n, text, facts):
@@ -118,14 +213,30 @@ def record(db, n, text, facts):
     return db.execute('INSERT INTO versions(n,body,facts) VALUES(?,?,?)', (n, text, encoded)).lastrowid
 
 
-def save(root, n, facts=None, *, body=None, revision=None, restore=None, expected=None):
+def latest_revision(db, n):
+    return db.execute('SELECT coalesce(max(id),0) FROM versions WHERE n<=?', (n,)).fetchone()[0]
+
+
+def save(root, n, facts=None, *, body=None, revision=None, restore=None, expected=None,
+         expected_revision=None):
     with database(root) as db:
-        path = chapter(root, n)
-        disk = path.read_text(encoding='utf-8-sig')
+        if revision == 0 and restore is None:
+            folder = root / '正文卷'
+            latest = db.execute('SELECT coalesce(max(n),0) FROM current').fetchone()[0]
+            if n != latest + 1 or any(folder.glob(f'第{n}章*')):
+                raise ValueError('章节已存在或章号不连续，请重新载入')
+            path = folder / f'第{n}章.md'
+            original = disk = None
+        else:
+            path = chapter(root, n)
+            original = path.read_bytes()
+            disk = original.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
+        if expected_revision is not None and latest_revision(db, n) != expected_revision:
+            raise ValueError('提取期间章节记录已更改，请重新提取')
         if expected is not None and disk != expected:
             raise ValueError('提取期间正文已更改，请重新提取')
         old = db.execute('SELECT * FROM current WHERE n=?', (n,)).fetchone()
-        if revision is not None and (not old or old['id'] != revision or old['body'] != disk):
+        if revision is not None and disk is not None and (not old or old['id'] != revision or old['body'] != disk):
             raise ValueError('章节已在别处修改，请先保存手中草稿并重新加载')
         if restore is not None:
             target = db.execute('SELECT * FROM versions WHERE n=? AND id=?', (n, restore)).fetchone()
@@ -139,11 +250,13 @@ def save(root, n, facts=None, *, body=None, revision=None, restore=None, expecte
             if old and old['body'] != text and json.loads(old['facts']):
                 raise ValueError('正文已改，请用 --facts 提交复核后的事实，或用空对象清空')
             facts = json.loads(old['facts']) if old else {}
+        from archives import pack
+        if disk is not None or db.execute('SELECT 1 FROM versions LIMIT 1').fetchone():
+            pack(root, automatic=True)
         version = record(db, n, text, facts)
         report = overview(db)
-        publish_memory(root, report)
-        if text != disk:
-            replace_text(path, text)
+        changes = [(path, original, text.encode('utf8'))] if text != disk else []
+        publish_memory(root, db, report, changes)
     return dict(version=version, issues=report['issues'])
 
 
@@ -161,6 +274,9 @@ def sync(root):
         missing = existing.keys() - files.keys()
         if missing:
             raise ValueError(f'已入库正文缺失，请检查章号 {sorted(missing)}')
+        if files:
+            from archives import pack
+            pack(root, automatic=True)
         for n, path in sorted(files.items()):
             text = path.read_text(encoding='utf-8-sig')
             if n in existing:
@@ -169,7 +285,7 @@ def sync(root):
             else:
                 record(db, n, text, {})
         report = overview(db)
-        publish_memory(root, report)
+        publish_memory(root, db, report)
     return dict(chapters=len(files), issues=report['issues'])
 
 

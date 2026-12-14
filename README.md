@@ -1,6 +1,6 @@
 # AI小说创作系统
 
-**v2.2.4** · 用 Markdown 管理长篇小说，在本地写作、审稿和导出。核心命令只需要 Python 3.10 或更高版本。
+**v2.3.0** · 用 Markdown 管理长篇小说，在本地写作、审稿和导出。核心命令只需要 Python 3.10 或更高版本。
 
 ## 从第一章开始
 
@@ -50,6 +50,19 @@ python novel-assistant/scripts/novel.py history books/示例 1
 
 使用 `python novel-assistant/scripts/novel.py restore books/示例 1 版本号` 恢复正文和事实。版本号取自 history 的 id。恢复会新增版本并重新核对后续章节，保留后文原稿。
 
+## 备份和恢复
+
+已有正文的作品每天首次同步或保存前会在作品的 `.novel/backups` 生成一个本地 ZIP。新书在工作台首次创建空白目录里的第一章时还没有旧稿可备份。大改前可随时手动备份，命令会打印实际路径。请将重要备份另存到其他磁盘，本地副本不会自动清理。
+
+~~~sh
+python novel-assistant/scripts/novel.py backup books/示例
+python novel-assistant/scripts/novel.py recover 备份包路径.zip books/恢复副本
+~~~
+
+备份包括正文卷、项目文件、作品根目录的第N章.json 和记忆数据库，保留历史版本。导出文件、旧备份和其他根目录文件请另存。只恢复自己信任的备份，校验通过后才创建新作品，已有目录不会被覆盖。未入库的外部改稿会原样保留，打开工作台前请先核对并保存。
+
+旧库首次打开时先在同一备份目录生成 pre-v1 开头的数据库快照，再升级。迁移失败会回滚，遇到更高版本会停止。保存中断后，重新打开工作台或执行 history 即可尝试恢复。若中断期间有外部改动，请先复制整个作品目录，保留 .novel/pending.json 和手稿再核对。建议使用支持硬链接的本地文件系统。
+
 ## 本地工作台
 
 ~~~sh
@@ -70,7 +83,7 @@ python novel-assistant/scripts/novel.py stats books/示例
 python novel-assistant/scripts/novel.py branch books/示例 25 books/分支A
 ~~~
 
-完全审稿需要用户提供六个角色的意见。也可以在明确授权后，通过 `--models` 指定本地 JSON 配置，将 JSON 任务交给明确配置的本地命令。无配置、无自动连接。每个返回会标明角色，不改正文。主笔收到前五个角色的建议。
+完全审稿需要用户提供六个角色的意见。也可以在明确授权后，通过 `--models` 指定本地 JSON 配置，将 JSON 任务交给明确配置的本地命令。无配置、无自动连接。每个返回会标明角色，不改正文。模型可能臆测人物身份或关系，引用和结论需要人工复核。主笔收到前五个角色的建议。
 
 首次同步会复制现有章节，历史正文原样保留，事实为空。每章事实用作品目录下的 JSON 文件手工填写，或调用本地模型提取。
 
@@ -90,6 +103,10 @@ python novel-assistant/scripts/novel.py extract books/示例 31 --models books/�
 git submodule update --init fanqie_auto_publish
 python novel-assistant/scripts/export.py --project books/示例 --chapter 1 --output fanqie_auto_publish/chapters
 ~~~
+
+## 升级提示
+
+仓库已从 v1.1.0 重新建立公开历史，原有版本标签对应的提交编号已变化。旧克隆请先保留作品和本地改动，再重新克隆并复制需要的文件。请勿合并或重新推送旧历史。
 
 ## 测试
 
