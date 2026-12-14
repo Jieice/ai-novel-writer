@@ -49,7 +49,7 @@ function addSuggestion(row, original) {
   field.setAttribute('aria-label',name + '建议值')
   field.oninput = () => {box.checked = true}
   const before = old === undefined ? '新增' : '替换本章原值 · ' + old
-  if (row.manual) label.append(' · 人物身份，请单独核对')
+  if (row.manual) label.append(' · 身份或同名标记，请单独核对')
   panel.append(label,node('span',before),field,node('p',quote ? '原文 · ' + quote : '缺少可核对的原文摘录，请人工确认。'))
   el('record-list').append(panel)
   proposal.entries.push({path,box,field,old,value,quote,manual:row.manual})
@@ -62,7 +62,8 @@ async function getRecords(saved=false) {
     if (!draft.body.trim()) throw Error('请先填写本章正文。')
     recordMessage(prefix + '正在提取，请稍候……')
     const model = el('record-model').value
-    const result = await api('suggest',{body:draft.body,people:Object.keys(draft.facts.人物 || {}),model,profileRevision:selectedProfile(model)?.revision})
+    const tracked = Object.fromEntries(['规则','规则前提','伏笔','期限','收支'].map(k => [k,Object.keys(draft.facts[k] || {})]))
+    const result = await api('suggest',{body:draft.body,tracked,people:Object.keys(draft.facts.人物 || {}),model,profileRevision:selectedProfile(model)?.revision})
     if (result.warnings?.length) put('record-warnings','已跳过未能区分的记录。' + result.warnings.join('。'))
     proposal = {draft,base:result.base,entries:[]}
     for (const row of result.rows) addSuggestion(row,draft.facts)

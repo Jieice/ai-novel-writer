@@ -686,7 +686,7 @@ el('generate').onclick = () => run(async () => {
   if (viewpoint.selectedIndex < 0) throw Error('请先选择写作视角')
   const doubts = page.findings.filter(row => row.chapter < page.number && ['同名','别名','人物'].includes(row.kind) &&
     /同名|重名|指向多人|未标记|别名循环/.test(row.message))
-  if (doubts.length && !confirm('前文有待核对的人物记录，可能影响生成。\n' +
+  if (doubts.length && !confirm('前文有待核对的同名或身份记录，可能影响生成。\n' +
     doubts.map(row => '第' + row.chapter + '章 · ' + row.message).join('\n') + '\n仍按当前记忆生成吗？')) return
   const request = {op:'write', perspective:viewpoint.value, perspectiveRevision:page.perspectiveRevision,
     style, n:page.number, model:el('model').value, mode,
@@ -808,9 +808,9 @@ el('save').onclick = () => run(async () => {
   if (Object.keys(facts).length) {
     const report = await api('world', {facts})
     const warnings = report.findings.filter(item => item.chapter === page.number &&
-      ['人物','别名','关系','同名'].includes(item.kind)).map(item => item.message)
+      ['人物','别名','关系','同名','物品','势力','地点'].includes(item.kind)).map(item => item.message)
     if (warnings.length && !confirm(warnings.join('\n') + '\n确认仍按当前记录保存吗？')) {
-      put('notice', '未保存，请在世界观中核对人物标记和关系。')
+      put('notice', '未保存，请在世界观中核对标记和章前状态。')
       return
     }
   }

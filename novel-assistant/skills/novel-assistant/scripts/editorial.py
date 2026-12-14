@@ -81,7 +81,7 @@ def extract(root, n, models):
               '状态、前提、关系、伏笔、认知、知情前提为字符串到字符串的映射。'
               '前提是章前必需状态，知情前提是章前必需认知。认知键用人物/秘密，关系键用甲/乙。'
               '收支是资源到整数增量的映射，期限是伏笔到预计回收章号的映射。'
-              '回收的伏笔值写已回收。不能确定的字段省略。')
+              '回收的伏笔值写已回收。物品、势力、地点、伏笔和期限沿用完整括号标记。不能确定的字段省略。')
     with m.database(root) as db:
         revision = m.latest_revision(db, n)
         old = db.execute('SELECT facts FROM current WHERE n=?', (n,)).fetchone()
@@ -93,10 +93,22 @@ def extract(root, n, models):
     if not facts:
         raise ValueError('未提取到事实，请检查返回值')
     # 记录员只提取旧格式字段，保留作者在工作台登记的设定。
+    saved = json.loads(old['facts']) if old else {}
     if old:
-        for key, value in json.loads(old['facts']).items():
+        for key, value in saved.items():
             if key in ('日期', '相隔天数', '叙事', '人物', '规则', '规则前提', '别名'):
                 facts[key] = value
+            elif key in ('伏笔', '期限', '收支'):
+                for name, item in value.items():
+                    if identity.base(name) != name:
+                        if facts.setdefault(key, {}).get(name, item) != item:
+                            raise ValueError(f'「{name}」与本章已登记的{key}不同，请在工作台核对')
+                        facts[key][name] = item
+    tracked = identity.candidate_labels(context['state'], saved, facts)
+    for kind, name in identity.entities(facts):
+        issue = identity.check_entity(tracked, kind, name)
+        if issue:
+            raise ValueError(issue)
     groups = identity.labels({**context['state']['人物'], **facts.get('人物', {})})
     for group, values in facts.items():
         if isinstance(values, dict):

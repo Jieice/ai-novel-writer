@@ -29,7 +29,7 @@ def references(group, key, value):
         return [key]
     if group == '关系':
         return [part.strip() for part in key.split('/')]
-    if group == '别名':
+    if group == '别名' or (group in ('规则', '规则前提') and key.startswith('物品/')):
         return [value]
     if group in ('认知', '知情前提', '收支', '状态', '前提'):
         return [key.split('/')[0].strip()]
@@ -42,6 +42,72 @@ def ambiguous(groups, group, key, value):
         if options and (name == base(name) or name not in options):
             return f'「{name}」请核对同名人物，使用完整标记，如 {"、".join(options)}'
     return ''
+
+
+TRACKED = ('物品', '势力', '地点')
+
+
+def entity(group, key):
+    if group in ('规则', '规则前提'):
+        kind, _, name = key.partition('/')
+        if kind in TRACKED and name.strip():
+            return kind, name.strip()
+    if group in ('收支', '余额'):
+        return '物品', key.rsplit('/', 1)[-1].strip()
+    if group in ('伏笔', '期限'):
+        return '伏笔', key.strip()
+    if group == '地点':
+        return '地点', key.strip()
+    return None, ''
+
+
+def entities(facts):
+    for group in ('规则', '规则前提', '伏笔', '期限', '收支', '余额'):
+        for key in facts.get(group, {}):
+            kind, name = entity(group, key)
+            if kind:
+                yield kind, name
+    if facts.get('地点'):
+        yield '地点', facts['地点'].strip()
+
+
+def entity_labels(*records):
+    names = {}
+    for facts in records:
+        for kind, name in entities(facts):
+            names.setdefault(kind, set()).add(name)
+    return {kind: groups for kind, values in names.items() if (groups := labels(values))}
+
+
+def candidate_labels(state, draft, proposed):
+    tracked = entity_labels(state, draft)
+    for kind, options in entity_labels(proposed).items():
+        for plain, tags in options.items():
+            tracked.setdefault(kind, {}).setdefault(plain, tags)
+    return tracked
+
+
+def check_entity(groups, kind, name):
+    options = groups.get(kind, {}).get(base(name))
+    if options and name not in options:
+        return f'「{name}」请核对同名{kind}，使用完整标记，如 {"、".join(options)}'
+    return ''
+
+
+def review_entities(n, facts, index, warn):
+    # 同章先收齐全部标记，避免期限和伏笔的填写顺序影响结果。
+    touched = set()
+    for kind, name in entities(facts):
+        plain = base(name)
+        names = index.setdefault((kind, plain), set())
+        if name not in names or name == plain:
+            touched.add((kind, plain))
+        names.add(name)
+    for kind, plain in sorted(touched):
+        names = index[kind, plain]
+        if plain in names and len(names) > 1:
+            options = '、'.join(sorted(names - {plain}))
+            warn(n, '同名', f'「{plain}」存在未标记的同名{kind}，请核对原章并使用完整标记，如 {options}。', True)
 
 
 def cast(timeline, warn=None):

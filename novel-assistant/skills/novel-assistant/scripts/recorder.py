@@ -16,6 +16,8 @@ PROMPT = (
     '叙事可用顺叙、回忆、穿越。人物按姓名分组，属性可用身份、生日、性格、秘密、经历、出场、年龄（整数）、生死（在世、死亡、复活、不明）。'
     '同名人物要按身份与原文核对，完整保留姓名后的括号标记。关系、收支、认知均使用完整标记，无法区分时省略。'
     '认知、状态、关系、规则、别名、伏笔是文字到文字的映射。认知键为人物/事项，值为知道或不知，严格区分当事人和旁人。'
+    '物品、势力、地点的变化分别使用规则键物品/名称、势力/名称、地点/名称，值填持有人或当前状态。'
+    '同名设定沿用括号标记，收支的物品名、伏笔和期限都要保留完整标记，不能辨别时省略。'
     '关系键为甲/乙。别名映射到本名。伏笔按线索名记录埋入或已回收，期限映射到明确的截止章号（整数）。'
     '前提、知情前提、规则前提分别对应章前必需的状态、认知、规则，仅有明确依据才填。'
     '收支按人物/资源记录本章整数净变化，现金消费为负，物品数量仅按实际件数计，禁止将价格填为数量。沿用已有单位，不填累计余额。'
@@ -87,8 +89,24 @@ def suggest(root, data, models, timeout):
         raise ValueError('请选择已配置的记录模型')
     # 只给本章直接提及的角色和资源作对照，避免把上章人物错认成本章未具名角色。
     state = memory.context(root, n)['state']
-    before = {group: {k: v for k, v in state[group].items() if identity.base(k.split('/')[0]) in body}
-              for group in ('人物', '认知', '余额', '别名', '状态', '伏笔', '规则')}
+
+    def mentioned(group, key):
+        kind, name = identity.entity(group, key)
+        if kind and name and identity.base(name) in body:
+            return True
+        return (not kind or group == '余额') and identity.base(key.split('/')[0]) in body
+
+    before = {group: {k: v for k, v in state[group].items() if mentioned(group, k)}
+              for group in ('人物', '认知', '余额', '别名', '状态', '伏笔', '期限', '规则')}
+    draft = data.get('tracked', {})
+    if not isinstance(draft, dict) or any(
+            group not in ('规则', '规则前提', '伏笔', '期限', '收支') or not isinstance(keys, list)
+            or not all(isinstance(k, str) for k in keys) for group, keys in draft.items()):
+        raise ValueError('请检查本章设定标记')
+    selected = {group: [k for k in keys if identity.entity(group, k)[0] and mentioned(group, k)]
+                for group, keys in draft.items()}
+    if any(selected.values()):
+        before['本章设定标记'] = selected
     draft_names = data.get('people', [])
     if not isinstance(draft_names, list) or not all(isinstance(name, str) for name in draft_names):
         raise ValueError('请检查本章人物标记')
@@ -114,10 +132,20 @@ def suggest(root, data, models, timeout):
     new_names = [row['path'][1] for row in rows if row['path'][0] == '人物']
     for plain, tagged in identity.labels(new_names).items():
         groups.setdefault(plain, tagged)
+    proposed = {}
+    for row in rows:
+        group, *parts = row['path']
+        if len(parts) == 1:
+            proposed.setdefault(group, []).append(parts[0])
+        elif group == '地点':
+            proposed[group] = row['value']
+    tracked = identity.candidate_labels(state, draft, proposed)
     safe, warnings = [], []
     for row in rows:
         group, *parts = row['path']
         issue = identity.ambiguous(groups, group, parts[0], row['value']) if parts else ''
+        kind, name = identity.entity(group, parts[0] if parts else row['value'])
+        issue = issue or identity.check_entity(tracked, kind, name)
         if issue:
             warnings.append(issue)
         else:
@@ -126,6 +154,8 @@ def suggest(root, data, models, timeout):
                 old = state['人物'].get(parts[0], {}).get('身份')
                 if old and old != row['value']:
                     row['manual'] = True
+            if kind and identity.base(name) in tracked.get(kind, {}):
+                row['manual'] = True
             if any(identity.base(name) in groups for name in refs):
                 row['manual'] = True
             safe.append(row)

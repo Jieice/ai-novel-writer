@@ -107,6 +107,7 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 .calendar p{grid-column:1/-1}.world-row button{justify-self:end;grid-column:-2/-1;color:var(--warn)}
 #world-view,#world-editor,#audit-results,#batch-results{max-height:48dvh;overflow:auto;scrollbar-gutter:stable}
 #world-view{max-height:42dvh}#world-view section{margin:8px 0;border-left:3px solid #a4c3b4;padding:8px 12px;background:var(--card);font-size:13px}
+#world-view section button{margin-top:6px;color:var(--sea)}
 #world-view strong,#audit-results strong{color:var(--sea)}
 .world-footer{position:sticky;bottom:0;background:var(--paper);border-top:1px solid var(--line);padding:8px 0}
 #world-info{color:var(--warn);white-space:pre-wrap;max-height:12vh;overflow:auto;font-size:13px;margin-bottom:8px}

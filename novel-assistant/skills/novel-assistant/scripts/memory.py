@@ -175,7 +175,7 @@ def replay(rows, *, writing=None):
     findings, sources, timeline = [], {}, []
     clock = world.Clock()
     origins = {}
-    groups = {}
+    groups, entity_index = {}, {}
 
     def warn(n, kind, message, conflict=False):
         findings.append(dict(chapter=n, kind=kind, message=message, conflict=conflict))
@@ -184,6 +184,7 @@ def replay(rows, *, writing=None):
         n, facts = row['n'], json.loads(row['facts'])
         clock.step(n, facts, warn)
         identity.review(n, facts, state, origins, sources, groups, warn)
+        identity.review_entities(n, facts, entity_index, warn)
         world.update_people(n, facts, state['人物'], origins, clock.current, warn)
         for need, group in [('前提', '状态'), ('知情前提', '认知'), ('规则前提', '规则')]:
             for key, value in facts.get(need, {}).items():
@@ -191,7 +192,8 @@ def replay(rows, *, writing=None):
                 if old != value:
                     src = sources.get((group, key))
                     evidence = f'第{src}章记录为{old}' if src else '此前无记录'
-                    warn(n, group, f'需要{key}为{value}，{evidence}', old is not None)
+                    kind, _ = identity.entity(need, key)
+                    warn(n, kind or group, f'需要{key}为{value}，{evidence}', old is not None)
         for group in ('状态', '关系', '伏笔', '认知', '期限', '规则'):
             for key, value in facts.get(group, {}).items():
                 state[group][key] = value
@@ -393,6 +395,10 @@ def context(root, n, query=''):
     if groups:
         report['同名人物'] = groups
         report['区分提示'] = '括号内是档案标记，正文用原名。分别核对人物身份、关系、认知、口吻和物品，不能确定时不要猜测。'
+    tracked = identity.entity_labels(report['state'])
+    if tracked:
+        report['同名设定'] = tracked
+        report['设定提示'] = '同类同名设定按括号内标记分别追踪，正文使用原名。按章前持有人和最新状态写作，不能确定时不要合并、转移或回收。'
     report['timeline'] = report['timeline'][-3:]
     report['dates'] = report['dates'][-3:]
     report.pop('findings')

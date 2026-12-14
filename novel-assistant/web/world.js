@@ -1,14 +1,17 @@
 // 表单只编辑本章差量。累计结果永远不写回本章，避免重复记账。
 const worldPanel = el('world-panel')
+const trackedTypes = {
+  物品:['玉佩','家传','阿禾或已毁'], 势力:['青云宗','东洲','封山或换掌门'],
+  地点:['云城','北境','旧名、归属或重建情况'], 伏笔:['神秘来信','码头','埋入或已回收']
+}
 const groups = {
   人物档案: ['人物','关系','别名'], 时间线: ['日期','相隔天数','叙事','时间','地点'],
-  人物认知: ['认知','知情前提'], 资产: ['收支'], 世界规则: ['规则','规则前提','状态','前提'], 伏笔: ['伏笔','期限']
+  人物认知: ['认知','知情前提'], 物品: [], 势力: [], 地点: [], 伏笔: [], 资产: ['收支'], 世界规则: ['规则','规则前提','状态','前提']
 }
 const hints = {
   关系:['甲/乙','旧友'], 别名:['吴伯','老吴'], 认知:['阿禾/密信','知道'], 知情前提:['阿禾/密信','知道'],
   收支:['阿禾/现金（分）、旧宅或船票','整数增减，如 -2'], 规则:['御剑门槛、势力或地理','筑基'],
   规则前提:['御剑门槛','筑基'], 状态:['阿禾/境界','练气'], 前提:['阿禾/境界','筑基'],
-  伏笔:['旧钥匙','埋入或已回收'], 期限:['旧钥匙','预计回收章号']
 }
 const guidance = {
   人物档案:'同名时分别填写固定标记，如医生、船长。关系、认知和收支沿用完整名称，如李明（医生）/阿宁。人物秘密不会自动变成其他人的认知。',
@@ -16,7 +19,10 @@ const guidance = {
   时间线:'日期与相隔天数二选一。回忆后接原主线，穿越会重设主线。模糊时间请填时间描述。',
   资产:'每项填本章净变化，首次填期初数量。收入用正数，支出用负数，统一单位。',
   世界规则:'规则和状态记录本章的新设定。两类前提分别核对章前的同名规则和状态，值要完全一致。',
-  伏笔:'回收时沿用原名称，状态填已回收。期限按章号填写。'
+  物品:'每件物品用固定标记区分。本章变化填持有人或状态，转手时沿用原标记。数量增减另记在资产。',
+  势力:'用地域或源流区分同名势力。本章变化可填掌门、阵营或存续状态。',
+  地点:'用地区等固定标记区分同名地点。改名、易主或重建时保留档案名，在本章变化中写明。',
+  伏笔:'同名线索分别标记。回收时沿用原标记，状态填已回收。期限填预计回收章号。'
 }
 let worldTab, snapshot, changed
 function markWorld() {
@@ -55,6 +61,43 @@ function addEntry(section, key='', value='') {
   section.querySelector('.entries').append(row)
   return row
 }
+function trackedKey(key) {
+  return /^(物品|势力|地点)\/\S/.test(key)
+}
+function trackingFields(kind) {
+  return kind === '伏笔' ? ['伏笔','期限'] : ['规则','规则前提']
+}
+function trackedEntries(facts, kind) {
+  const entries = new Map()
+  const prefix = kind === '伏笔' ? '' : kind + '/'
+  for (const field of trackingFields(kind)) {
+    for (const [key,value] of Object.entries(facts[field] || {})) {
+      if (prefix && (!key.startsWith(prefix) || !trackedKey(key))) continue
+      const name = key.slice(prefix.length)
+      if (!entries.has(name)) entries.set(name,{})
+      entries.get(name)[field] = value
+    }
+  }
+  return entries
+}
+function addTracked(pane, kind, key='', values={}) {
+  const row = node('div',''), [example,tag,change] = trackedTypes[kind]
+  const parts = key.match(/^(.+)（([^（）/]+)）$/)
+  const clue = kind === '伏笔'
+  row.className = 'world-row'
+  row.append(input('名称',parts ? parts[1] : key,example),input('区分标记',parts?.[2],tag),
+    input(clue ? '伏笔' : '规则',values[clue ? '伏笔' : '规则'],change),
+    clue ? input('期限',values.期限,'预计回收章号') : input('规则前提',values.规则前提,'可选，按原值核对'))
+  const fields = row.querySelectorAll('label')
+  if (clue) fields[2].querySelector('input').setAttribute('list','clue-states')
+  fields[2].firstChild.textContent = clue ? '本章状态' : '本章变化'
+  if (!clue) fields[3].firstChild.textContent = '要求的章前状态'
+  const remove = node('button','移除')
+  remove.onclick = () => {row.remove(); markWorld()}
+  row.append(remove)
+  pane.querySelector('.entries').append(row)
+  return row
+}
 function buildEditor(facts) {
   const editor = el('world-editor')
   editor.replaceChildren()
@@ -63,6 +106,17 @@ function buildEditor(facts) {
     pane.dataset.tab = tab
     pane.append(node('p',guidance[tab]))
     editor.append(pane)
+    if (Object.hasOwn(trackedTypes,tab)) {
+      pane.dataset.track = tab
+      const entries = node('div',''), add = node('button','＋ 添加' + tab)
+      entries.className = 'entries'
+      if (tab !== '伏笔') pane.append(node('p','填章前状态可检查与前文是否一致。只核对时，本章变化留空。'))
+      pane.append(entries,add)
+      add.onclick = () => addTracked(pane,tab).querySelector('input').focus()
+      for (const [name,values] of trackedEntries(facts,tab)) addTracked(pane,tab,name,values)
+      if (!entries.childElementCount) addTracked(pane,tab)
+      continue
+    }
     if (tab === '时间线') {
       pane.className = 'calendar'
       pane.append(input('日期',facts.日期,'2008-06-01 或 2008'),input('相隔天数',facts.相隔天数,'距上次主线日期'),
@@ -76,7 +130,10 @@ function buildEditor(facts) {
       section.append(node('strong',key),entries,add)
       pane.append(section)
       add.onclick = () => addEntry(section).querySelector('input').focus()
-      for (const [name, value] of Object.entries(facts[key] || {})) addEntry(section,name,value)
+      for (const [name, value] of Object.entries(facts[key] || {})) {
+        if (['规则','规则前提'].includes(key) && trackedKey(name)) continue
+        addEntry(section,name,value)
+      }
       if (!entries.childElementCount && !['别名','关系'].includes(key)) addEntry(section)
     }
   }
@@ -115,9 +172,68 @@ async function readWorld() {
     if (Object.keys(values).length) facts[group] = values
     else delete facts[group]
   }
+  delete facts.伏笔
+  delete facts.期限
+  for (const pane of el('world-editor').querySelectorAll('[data-track]')) {
+    const kind = pane.dataset.track, seen = new Set()
+    for (const row of pane.querySelectorAll('.world-row')) {
+      const [name,tag,...fields] = row.querySelectorAll('input')
+      const title = read(name), mark = read(tag), filled = fields.filter(read)
+      if (!title && !mark && !filled.length) continue
+      if (!title || !filled.length) throw Error('请补全' + kind + '的名称和内容')
+      if (mark && (/[（）/]/.test(mark) || /（[^（）]+）$/.test(title))) throw Error('区分标记只填一次，不含括号或斜杠')
+      const key = (kind === '伏笔' ? '' : kind + '/') + title + (mark ? '（' + mark + '）' : '')
+      if (seen.has(key)) throw Error('「' + key + '」重复，请合并或分别填写标记')
+      seen.add(key)
+      for (const field of filled) {
+        const group = field.dataset.key
+        if (!Object.hasOwn(facts,group)) facts[group] = Object.create(null)
+        if (Object.hasOwn(facts[group],key)) throw Error('「' + key + '」已在世界规则中填写')
+        facts[group][key] = group === '期限' ? integer(read(field)) : read(field)
+      }
+    }
+  }
   return facts
 }
 
+function reuseTracked(kind, name, previous) {
+  const pane = el('world-editor').querySelector('[data-track="' + kind + '"]')
+  const rows = [...pane.querySelectorAll('.world-row')]
+  let row = rows.find(entry => {
+    const [title,mark] = entry.querySelectorAll('input')
+    return title.value.trim() + (mark.value.trim() ? '（' + mark.value.trim() + '）' : '') === name
+  })
+  if (!row) {
+    rows.find(entry => [...entry.querySelectorAll('input')].every(input => !input.value))?.remove()
+    row = addTracked(pane,kind,name,kind === '伏笔' ? {} : {规则前提:previous})
+    markWorld()
+  }
+  row.querySelectorAll('input')[2].focus()
+}
+function showTracked(kind, card) {
+  const histories = new Map()
+  for (const row of snapshot.timeline) {
+    for (const [name,values] of trackedEntries(row,kind)) {
+      if (!histories.has(name)) histories.set(name,{lines:[]})
+      const history = histories.get(name)
+      if (row.chapter < page.number && values.规则) history.previous = values.规则
+      const changes = [values.规则前提 && '要求 ' + values.规则前提, values.规则, values.伏笔,
+        values.期限 && '期限第' + values.期限 + '章'].filter(Boolean)
+      history.lines.push('第' + row.chapter + '章 · ' + changes.join(' · '))
+    }
+  }
+  const current = trackedEntries(snapshot.state,kind)
+  for (const [name,{lines,previous}] of histories) {
+    const values = current.get(name) || {}
+    const status = values.规则 || values.伏笔 || '暂无状态'
+    const due = values.期限 && status !== '已回收' ? ' · 第' + values.期限 + '章到期' : ''
+    const entry = card(name + ' · ' + status + due, lines.reverse())
+    if (!entry) continue
+    const reuse = node('button','沿用到本章')
+    reuse.onclick = () => reuseTracked(kind,name,previous)
+    entry.append(reuse)
+  }
+}
 function showWorld() {
   const view = el('world-view'), filter = el('world-filter').value.trim().toLowerCase()
   const {state,dates,ages,origins,timeline,perspectives} = snapshot
@@ -130,8 +246,11 @@ function showWorld() {
     const entry = node('section','')
     entry.append(node('strong',title),...lines.map(line => node('div',line)))
     view.append(entry)
+    return entry
   }
-  if (focus) {
+  if (Object.hasOwn(trackedTypes,worldTab)) {
+    showTracked(worldTab,card)
+  } else if (focus) {
     const rows = perspectives[focus]
     card(focus + ' · 截至本章已知 ' + rows.length + ' 项', rows.map(r => '第' + r.chapter + '章 · ' + r.topic))
   } else if (worldTab === '人物档案') {
@@ -148,14 +267,18 @@ function showWorld() {
   } else {
     for (const key of groups[worldTab]) {
       const field = key === '收支' ? '余额' : key
-      for (const [name,v] of Object.entries(state[field] || {})) card(name,[field + ' · ' + v])
+      for (const [name,v] of Object.entries(state[field] || {})) {
+        if (field === '规则' && trackedKey(name)) continue
+        card(name,[field + ' · ' + v])
+      }
     }
   }
-  if (worldTab !== '时间线') {
+  if (worldTab !== '时间线' && !Object.hasOwn(trackedTypes,worldTab)) {
     for (let i=timeline.length-1; i>=0; i--) {
       const row = timeline[i], lines = []
       for (const key of groups[worldTab]) {
         for (const [name,v] of Object.entries(row[key] || {})) {
+          if (['规则','规则前提'].includes(key) && trackedKey(name)) continue
           if (focus) {
             const who = name.split('/')[0].trim()
             const owner = Object.hasOwn(state.别名, who) ? state.别名[who] : who
