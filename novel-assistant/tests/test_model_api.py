@@ -110,3 +110,25 @@ class ProfilesTest(unittest.TestCase):
                        dict(url='https://user@example.org'), dict(tokens=True), dict(temperature=-1)]:
             with self.assertRaises(ValueError):
                 ai.profile(self.fields | change)
+
+    def test_record_preview_confirm_and_retry(self):
+        rev = self.post('save_profile', profile=self.fields)['profiles'][0]['revision']
+        data = dict(n=1, revision=0, body='买了一张船票。', model='本机', profileRevision=rev)
+        self.model.text = json.dumps({'收支': {'船票': 1}, '依据': {'收支/船票': '一张船票'}})
+        result = self.post('suggest', **data)
+        self.assertEqual(result['rows'][0]['quote'], '一张船票')
+        self.assertIn('记录员', str(self.model.calls[-1]))
+        self.assertFalse((self.book / '正文卷/第1章.md').exists())
+        saved = self.post('save_memory', **data, base=result['base'], facts={'收支': {'船票': 1}})
+        self.assertEqual(saved['state']['余额'], {'船票': 1})
+        data['revision'] = saved['revision']
+        retry = self.post('suggest', **data)
+        again = self.post('save_memory', **data, base=retry['base'], facts=saved['facts'])
+        self.assertEqual(len(again['history']), 1)
+        self.assertEqual(again['state']['余额'], {'船票': 1})
+        for response in ['无记录', '{"未知":1}']:
+            self.model.text = response
+            with self.assertRaises(HTTPError) as error:
+                self.post('suggest', **data)
+            error.exception.close()
+        self.assertEqual(self.post('load')['revision'], data['revision'])

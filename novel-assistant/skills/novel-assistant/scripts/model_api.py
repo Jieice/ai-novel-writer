@@ -93,6 +93,10 @@ def complete(item, packet, timeout):
         headers['Authorization'] = 'Bearer ' + item.key
     if packet is None:
         messages = [dict(role='user', content='请只回复 OK。')]
+    elif packet['模式'] == '提取记忆':
+        payload = {key: packet[key] for key in ('章号', '章前', '正文')}
+        messages = [dict(role='system', content=packet['指令']),
+                    dict(role='user', content=json.dumps(payload, ensure_ascii=False))]
     else:
         instruction = ('接着正文最后一句往下写，写出下一步发生的新事件。第一句必须是新句子。只输出新增段落。'
                        if packet['模式'] == '续写' else '只改写选段，不续写，不增加情节，只返回改写后的选段。')

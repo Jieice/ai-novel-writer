@@ -55,8 +55,9 @@ function destination() {
   const item = selectedProfile(el('model').value)
   put('destination', item ? (item.ready ? '' : '需重新填写密钥 · ') + item.model + ' · 草稿与前文记忆将发送到 ' + item.url : '使用本地命令，数据去向取决于该命令。')
 }
-el('model').onchange = destination
+el('model').onchange = () => {el('auto-record').checked = false; destination()}
 function showModels(data, selected = el('model').value) {
+  el('auto-record').checked = false
   profiles = data.profiles ?? profiles
   page.models = data.models
   el('writer').hidden = !data.models.length
@@ -414,6 +415,7 @@ el('style-apply').onclick = () => previewStyle(true)
 function render(data) {
   clearEra()
   if (page?.number !== data.number) style = null
+  el('auto-record').checked = false
   resetSearch()
   el('whole').checked = false
   const models = data.models ?? page?.models ?? []
@@ -619,7 +621,13 @@ el('new').onclick = () => openChapter((page.chapters.at(-1)?.n || 0) + 1)
 el('save').onclick = () => run(async () => {
   const facts = JSON.parse(el('facts').value || '{}')
   if (el('summary').value) facts.摘要 = el('summary').value
+  const auto = el('auto-record').checked && page.models.length
+  const model = el('model').value
   render(await api('save', {body:el('body').value, facts}))
+  if (auto) {
+    openRecorder(model)
+    await getRecords(true)
+  }
 })
 const eraPanel = el('era-panel')
 let eraPacks = []

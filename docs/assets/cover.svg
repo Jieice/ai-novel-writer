@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="248" viewBox="0 0 1200 248" role="img" aria-labelledby="name desc">
+  <title id="name">AI小说创作系统</title>
+  <desc id="desc">雾港的渡船驶向灯塔。用 Markdown 写长篇，按章节追踪人物、时间和伏笔。</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".2">
+      <stop stop-color="#103632"/><stop offset=".5" stop-color="#194841"/><stop offset="1" stop-color="#55887b"/>
+    </linearGradient>
+    <linearGradient id="light">
+      <stop stop-color="#ffecb2" stop-opacity="0"/><stop offset="1" stop-color="#ffecb2" stop-opacity=".65"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1200" height="248" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="248" fill="url(#sky)"/>
+    <circle cx="903" cy="101" r="62" fill="#f9d59b"/>
+    <path d="M604 165Q690 149 737 123T831 117L926 143 1041 104 1118 113 1200 90V208H604Z" fill="#58857a"/>
+    <path d="M630 180L745 151Q785 128 815 138L872 154Q955 176 1010 144T1200 127V197H630Z" fill="#346860"/>
+    <path d="M530 178H1200V248H530Z" fill="#25584f"/>
+    <path d="M0 208Q363 176 523 180Q710 189 813 248H0Z" fill="#113934"/>
+    <g stroke="#85b0a1" stroke-linecap="round" opacity=".72">
+      <path d="M698 187h72m-10 8h59m-94 12h47m192-14h73m-213 38h72m-118-14h24m206 4h63m62 8h33"/>
+      <path d="M859 182h68m-40 6h50m-32 9h17m-45 29h48m-22 9h43" stroke="#ffd697" stroke-width="2"/>
+    </g>
+    <g fill="#113934">
+      <path d="M957 195l68-24 29-2 14-13 34 6 53-21 45 4v68l-98-15-28 7Z"/>
+      <path d="M1058 163l9-83h24l9 83Z" fill="#ffe7af"/>
+      <path d="M1081 80h10l9 83h-19Z" fill="#ccab77"/>
+      <path d="M1060 75h38v7h-38zm5-18 14-12 14 12v3h-28zm10 40h5v10h-5zm-2 39h9v25h-9z"/>
+      <path d="M1068 59h22v16h-22Z" stroke="#113934" stroke-width="3" fill="#fff1bd"/>
+      <path d="M1068 65 593 61 667 155 1068 70Z" fill="url(#light)"/>
+      <path d="M810 207h101l-13 11h-76zm19-14h48l7 14h-55zm9-9h8v10h-8z"/>
+      <path d="M835 198h5v4h-5zm12 0h5v4h-5zm12 0h5v4h-5zm12 0h5v4h-5z" fill="#f4ce91"/>
+    </g>
+    <path d="M746 72q9-2 15 6 6-9 17-10m-67 34q7-2 12 4 5-8 14-7m42-54q6 0 10 4 5-7 11-7" fill="none" stroke="#153d38" stroke-width="2.4" stroke-linecap="round"/>
+    <g font-family="'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">
+      <path d="M60 46l12 4 12-4v17l-12 4-12-4zm12 4v17m-6-25 12 4" fill="none" stroke="#efc785" stroke-width="2"/>
+      <text x="100" y="61" fill="#efc785" font-size="18" letter-spacing="4">AI NOVEL WRITER</text>
+      <text x="56" y="136" fill="#fffbee" font-weight="bold" font-size="58" letter-spacing="3">AI小说创作系统</text>
+      <text x="60" y="187" fill="#d0e7de" font-size="24">用 Markdown 写长篇，按章节追踪人物、时间和伏笔。</text>
+    </g>
+  </g>
+</svg>

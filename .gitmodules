@@ -1,3 +1,3 @@
 [submodule "fanqie_auto_publish"]
-    path = fanqie_auto_publish
+    path = tools/fanqie_auto_publish
     url = https://github.com/aiastia/fanqie_auto_publish.git

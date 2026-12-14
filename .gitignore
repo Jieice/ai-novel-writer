@@ -46,6 +46,10 @@ credentials/
 /03_写作教程/
 /06_完整项目示例/
 /临时/
+# 浏览器另存网页时生成的资源目录与缓存
+*_files/
+saved_resource
+saved_resource.*
 /.workbuddy/
 /开新聊天上下文*.md
 /BypassAIGC/

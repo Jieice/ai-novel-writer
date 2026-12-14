@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script></head>
+<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script></head>
 <body>
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
 <button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
 <main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div id="list"></div></nav>
-<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button></div>
+<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button></div>
 <section id="era-report" aria-live="polite" hidden></section>
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
 <section id="writer" hidden><h2>AI 生成预览</h2><div class="writer-controls">
@@ -13,6 +13,7 @@
 <label>方式<select id="mode" aria-label="生成方式"><option>续写</option><option>润色</option></select></label>
 <label class="instruction">写作要求<input id="instruction" aria-label="写作要求" placeholder="可选，例如保持克制、少用形容词"></label>
 <button id="generate" disabled>生成预览</button><button id="accept" disabled>采纳到正文</button></div>
+<label class="scope"><input id="auto-record" type="checkbox"> 本章保存后用所选模型提取一次记忆，待我确认</label>
 <p id="style-state" hidden></p><p id="destination"></p><p id="write-status" role="status">生成内容只进入预览，采纳后仍需手动保存。</p>
 <textarea id="preview" aria-label="生成内容预览" rows="4" readonly placeholder="生成内容会显示在这里，不会自动修改正文。"></textarea></section>
 <div id="notice" role="alert"></div></article>
@@ -26,6 +27,13 @@
 <h2>人物关系</h2><div id="graph"></div><h2>伏笔时间线</h2><div id="timeline"></div>
 <h2>历史版本</h2><div id="versions"></div></aside></main>
 <dialog><h2>版本对照</h2><div class="compare"><section>当前稿<pre id="current"></pre></section><section>历史稿<pre id="old"></pre></section></div><form method="dialog"><button>关闭</button><button value="restore" class="primary">恢复此版本</button></form></dialog>
+<dialog id="record-panel" aria-labelledby="record-title">
+<div class="style-head"><h2 id="record-title">提取记忆</h2><span id="record-chapter"></span><button id="record-close">关闭</button></div>
+<div class="pack-controls"><label>记录模型 <select id="record-model"></select></label><button id="record-start">开始提取</button></div>
+<p id="record-destination"></p><p>只提取本章变化。请核对原文和收支单位，勾选后可修改建议值。数量、金额等数字请逐条勾选。同名记录将替换，未勾选的原记录保留。</p>
+<div id="record-list"></div><div class="world-footer"><div id="record-info" role="status"></div>
+<div class="voice-row"><button id="record-new">勾选有摘录的新增文本</button><button id="record-clear">清空选择</button><button id="record-verify">核对冲突</button><button id="record-save" class="primary">确认并保存本章</button></div></div>
+</dialog>
 <dialog id="world-panel" aria-labelledby="world-title">
 <div class="style-head"><h2 id="world-title">世界观</h2><span id="world-chapter"></span><button id="world-close">取消</button></div>
 <div id="world-tabs" class="pack-controls"></div>

@@ -99,8 +99,8 @@ AI率高的章节 → 回到"查"步骤，模型精修后重新检测。
 - [ ] 读者三问已答
 
 ### 发布步骤
-1. 导出txt到 `fanqie_auto_publish/chapters/`
-2. 运行发布脚本（见 `fanqie_auto_publish/` 目录）
+1. 导出txt到 `tools/fanqie_auto_publish/chapters/`
+2. 运行发布脚本（见 `tools/fanqie_auto_publish/` 目录）
 3. 发布后标记 `进度追踪.md` 发布状态
 
 ---

@@ -1,31 +1,16 @@
 # AI小说创作系统技能包
 
-直接将此文件夹导入支持 Claude 插件目录格式的客户端。项目本体另提供独立 Python 3.10+ 命令行和本地工作台。
+按客户端支持的格式选一种安装方式。运行随包脚本需要 Python 3.10 或更高版本。
 
-- `.claude-plugin/plugin.json` 描述插件。
-- `agents/novel-assistant.md` 注册主流程。
-- `skills/novel-assistant/SKILL.md` 收录使用说明。
-- `skills/novel-assistant/scripts/` 为项目管理、续写、记忆、审稿、导出命令。
+| 安装方式 | 选择哪一层 | 如何识别 |
+| --- | --- | --- |
+| [下载独立技能](https://github.com/Jieice/ai-novel-writer/releases/latest/download/novel-assistant-skill.zip) | 解压后导入整个 `novel-assistant/`。从源码安装时选[内层文件夹](skills/novel-assistant/)。 | [SKILL.md](skills/novel-assistant/SKILL.md) 与 `scripts/`、`templates/`、`web/` 同级。 |
+| Claude 插件 | 加载当前完整目录 `novel-assistant/`。 | 包含 [plugin.json](.claude-plugin/plugin.json)，客户端从 [skills/novel-assistant/SKILL.md](skills/novel-assistant/SKILL.md) 发现技能。 |
 
-整包导入无需配置模型。使用工作台生成、自动提取或协作审稿时，可配置本地模型命令。请复制此目录，保留核心项目目录。
+## 试着开一本书
 
-运行 python scripts/novel.py studio 作品目录 后，可在「模型设置」添加兼容 Chat Completions 的服务。测试只发短消息，生成时会发送当前正文和前文记忆。密钥仅本次运行有效。Windows 便携版可从仓库 Releases 下载，解压后双击 ai-novel-writer.exe。
+> 新建一本第三人称的悬疑小说《雾港来信》。第一章让阿禾在渡口捡到一把铜钥匙，记下这条伏笔，第五章提醒我回收。
 
-「世界观」按章管理人物档案、认知、日期、资产、规则和伏笔。更新预览后应用到草稿，再保存版本。「全书审查」对照已保存的事实与年代，可按类别筛选并回到原章。命令行运行 python scripts/novel.py audit 作品目录。人物、资产和规则依赖登记的事实，检查不会自动改稿。旧书可继续使用，回退旧版前请保留升级前的备份。
+![工作台在第五章提醒回收铜钥匙，旁边展示人物关系和章节笔记](../docs/assets/studio.png)
 
-「年代资料」可批量查年份或从表格粘贴名称、年份、事件、出处及可选笔记。笔记仅供查阅。手设本章年份优先，其次用本章日期，最后用全书年份。
-
-「年代资料」支持手动采集或联网查年份、按书导入和导出资料包。先在「口吻与热梗」保存故事年份，再点击「检查」查看当前草稿的年代提示。命令行可用 check 作品目录 章号 --year 2008 临时指定年份。联网查询只提交所填关键词和匹配项目编号，查询结果需人工核对。
-
-「口吻与热梗」可设置全书年份和单章年份，单章优先。支持多段流行期和 JSONL 词库导入。先保存人物口吻，再点「分析前文台词」，取消勾选误认的样本，预览并应用。生成时会附上统计结果，作者的设置优先。联网默认关闭，作者手动开启后可按关键词查梗义，或更新公开词库与 B 站、贴吧热榜。正文不会上传给词库服务。联网查来的词条需作者手动选择，只有在调用模型生成预览时，其释义才会作为参考一同发给所选模型。
-
-本地工作台可通过 python scripts/novel.py studio 作品目录 --models 配置文件.json 使用流式续写和选段润色。配置文件放在仓库外，值为模型名称到命令参数数组的映射。命令第一个参数使用可执行文件的绝对路径，命令从标准输入读取 JSON 任务，并将纯文本结果写到标准输出。生成结果先进入预览，作者点击采纳后才会放入编辑区，仍需手动保存。模型命令会收到当前正文和目标章前的记忆，是否连接网络由命令本身决定。
-
-~~~json
-{
-  "默认": ["<Python绝对路径>", "<适配器脚本绝对路径>"],
-  "超时秒数": 180
-}
-~~~
-
-GitHub 项目名称 `Jieice/ai-novel-writer` 保持不变。插件版本独立递增。
+[Windows 便携版](https://github.com/Jieice/ai-novel-writer/releases/latest) · [命令行开书](../docs/guide.md#从第一章开始) · [提取记忆](../docs/guide.md#从本章提取记忆) · [模型设置](../docs/guide.md#续写与选段润色) · [可选扩展](extensions/) · [返回首页](../README.md)

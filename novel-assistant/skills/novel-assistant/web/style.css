@@ -109,3 +109,10 @@ dialog{width:min(920px,94vw);border:none;border-radius:12px;color:inherit;paddin
 #audit-results span{display:block;color:var(--muted)}#batch-results label{display:block;padding:6px;background:#eff5f0;margin:4px 0;cursor:pointer}
 #batch-results{max-height:26vh}#era-form label:nth-child(5){grid-column:1/3}#era-form label:nth-child(4){grid-column:1/-1}
 @media(max-width:680px){#world-panel,#audit-panel{padding:14px}.world-grid{grid-template-columns:minmax(0,1fr);gap:14px}#world-tabs{gap:4px}#world-tabs button{padding:5px 8px}.world-row{padding:8px}#world-editor,#world-view{max-height:40dvh}}
+
+#record-panel{background:var(--paper);max-height:92dvh;width:min(740px,95vw);overflow-wrap:anywhere}
+#record-model{max-width:60vw;padding:8px;border:1px solid var(--line);border-radius:7px;color:var(--ink);background:white}
+#record-list{max-height:45dvh;overflow:auto}#record-list section{padding:12px;margin-bottom:8px;background:#eff5f0;border-radius:9px}
+#record-list label{color:var(--ink);cursor:pointer}#record-list input{accent-color:var(--sea)}#record-list span{font-size:13px;margin-left:10px;color:#99572a}
+#record-list textarea{margin-top:6px;font-size:14px}#record-list p{margin:0;white-space:pre-wrap}#record-info{white-space:pre-wrap;max-height:14dvh;overflow:auto;color:#99572a;margin-bottom:8px}
+@media(max-width:600px){#record-panel{padding:14px}#record-panel button{font-size:13px;padding:6px 10px}#record-list{max-height:35dvh}}
