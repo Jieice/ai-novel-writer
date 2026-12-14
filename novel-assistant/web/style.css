@@ -181,3 +181,16 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 .plan-fields input,.plan-fields select{min-width:0;width:100%;background:var(--paper);color:var(--ink);padding:8px;border:1px solid var(--edge);border-radius:6px}
 #outline-panel textarea{color:var(--ink);font-size:15px}#outline-info{color:var(--sea)}
 @media(max-width:680px){.plan-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.plan-edit{display:block}.plan-edit textarea{height:24vh}#outline-panel{padding:14px}nav{max-height:360px}}
+
+#open-relations{width:100%;color:var(--sea);margin-bottom:10px}
+#relation-panel{width:min(820px,95vw);max-height:94dvh;overflow-wrap:anywhere}
+#relation-panel .pack-controls{gap:12px}#relation-panel label{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}
+#relation-panel select{min-width:0;max-width:13em;font:inherit;background:var(--paper);color:var(--ink);padding:6px;border-radius:6px;border:1px solid var(--edge)}
+#relation-view{background:var(--panel);border-radius:12px;border:1px solid var(--line);overflow:auto;max-height:48dvh;text-align:center}
+#relation-view svg{display:block;margin:auto}#relation-view text{fill:var(--ink);text-anchor:middle;dominant-baseline:central;font-weight:600}
+#relation-view .relation-labels text{fill:var(--sea);stroke:var(--panel);stroke-width:6px;paint-order:stroke;font-size:13px}
+#relation-view g[role]{cursor:pointer}#relation-view rect{fill:var(--paper);stroke:var(--edge);stroke-width:1.5}
+#relation-view g[aria-pressed=true] rect,#relation-view g[role]:hover rect{fill:var(--accent);stroke:var(--sea)}
+#relation-profile{color:var(--sea);margin-top:10px}#relation-log{max-height:24dvh;overflow:auto}
+#relation-log button{width:100%;text-align:left;margin-bottom:5px;overflow-wrap:anywhere}
+@media(max-width:600px){#relation-panel{padding:14px}#relation-panel .pack-controls{gap:6px}#relation-view svg.compact{max-width:100%;height:auto}}

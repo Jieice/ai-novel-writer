@@ -250,6 +250,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
+                  '/relations.js': ('relations.js', 'text/javascript'),
                   '/outline.js': ('outline.js', 'text/javascript'),
                   '/drafts.js': ('drafts.js', 'text/javascript'),
                   '/recorder.js': ('recorder.js', 'text/javascript'),
