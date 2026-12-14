@@ -101,6 +101,9 @@ def dispatch(root, data, models=None):
         raise ValueError('章号无效')
     if op == 'load':
         result = load(root, n)
+        with lexicon.storage() as db:
+            row = db.execute("SELECT value FROM preferences WHERE name='theme'").fetchone()
+            result['theme'] = row[0] if row else 'day'
         result['models'] = sorted((models or {}).keys())
         return result
     if isinstance(op, str) and op.startswith('era_'):
@@ -111,6 +114,12 @@ def dispatch(root, data, models=None):
             raise ValueError('请重新提取记忆')
         m.save(root, n, data['facts'], body=data['body'], revision=data['revision'], expected_revision=base)
         return load(root, n)
+    if op == 'theme':
+        if data['theme'] not in ('day', 'night', 'sage'):
+            raise ValueError('请选择已有主题')
+        with lexicon.storage() as db:
+            db.execute("INSERT OR REPLACE INTO preferences VALUES('theme',?)", (data['theme'],))
+        return dict(ok=True)
     if op == 'world':
         return continuity.preview(root, n, data['facts'])
     if op == 'audit':

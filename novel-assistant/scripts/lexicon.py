@@ -16,6 +16,7 @@ def storage():
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with closing(sqlite3.connect(folder / 'slang.db')) as db, db:
         db.executescript('''
+        CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS terms (title TEXT PRIMARY KEY, summary TEXT, tags TEXT, updated TEXT);
         CREATE TABLE IF NOT EXISTS boards (site TEXT PRIMARY KEY, day TEXT, titles TEXT);
         CREATE TABLE IF NOT EXISTS sightings (title TEXT, site TEXT, day TEXT, PRIMARY KEY(title,site));

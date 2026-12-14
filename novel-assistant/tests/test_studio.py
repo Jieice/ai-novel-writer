@@ -1,4 +1,6 @@
 import sys
+import os
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +11,19 @@ from studio import dispatch
 
 
 class StudioTest(unittest.TestCase):
+    def test_theme_persists_across_books(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, NOVEL_SLANG_DIR=tmp):
+            first, second = Path(tmp) / '港', Path(tmp) / '山'
+            for book in (first, second):
+                init(book, '通用', '第三人称')
+            self.assertEqual(dispatch(first, dict(op='load'))['theme'], 'day')
+            for value in ('night', 'sage', 'day'):
+                dispatch(first, dict(op='theme', n=1, theme=value))
+                self.assertEqual(dispatch(second, dict(op='load'))['theme'], value)
+            with self.assertRaises(ValueError):
+                dispatch(first, dict(op='theme', n=1, theme='other'))
+            self.assertEqual(dispatch(first, dict(op='load'))['revision'], 0)
+
     def test_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / '港'

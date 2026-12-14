@@ -3,6 +3,7 @@
 <title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script></head>
 <body>
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
+<select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select>
 <button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
 <main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div id="list"></div></nav>
 <article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button></div>
@@ -26,7 +27,13 @@
 <details><summary>编辑事实记录</summary><p>填写 JSON，摘要单独编辑。别名示例 {"别名":{"吴伯":"老吴"}}。</p><textarea id="facts" aria-label="事实记录" rows="8"></textarea></details>
 <h2>人物关系</h2><div id="graph"></div><h2>伏笔时间线</h2><div id="timeline"></div>
 <h2>历史版本</h2><div id="versions"></div></aside></main>
-<dialog><h2>版本对照</h2><div class="compare"><section>当前稿<pre id="current"></pre></section><section>历史稿<pre id="old"></pre></section></div><form method="dialog"><button>关闭</button><button value="restore" class="primary">恢复此版本</button></form></dialog>
+<dialog id="compare-panel" aria-labelledby="compare-heading">
+<h2 id="compare-heading">版本对照</h2>
+<div class="compare">
+<section class="past"><strong id="old-label">旧稿</strong><pre id="old"></pre></section>
+<section class="present"><strong>当前稿</strong><pre id="current"></pre></section>
+</div>
+<form method="dialog"><button>关闭</button><button value="restore" class="primary">恢复此版本</button></form></dialog>
 <dialog id="record-panel" aria-labelledby="record-title">
 <div class="style-head"><h2 id="record-title">提取记忆</h2><span id="record-chapter"></span><button id="record-close">关闭</button></div>
 <div class="pack-controls"><label>记录模型 <select id="record-model"></select></label><button id="record-start">开始提取</button></div>

@@ -412,7 +412,60 @@ function previewStyle(apply) {
 }
 el('style-check').onclick = () => previewStyle(false)
 el('style-apply').onclick = () => previewStyle(true)
+const theme = el('theme')
+function setTheme(name) {
+  theme.value = ['day','night','sage'].includes(name) ? name : 'day'
+  document.documentElement.dataset.theme = theme.value
+}
+theme.onchange = () => {
+  setTheme(theme.value)
+  run(async () => { await api('theme', {theme:theme.value}) })
+}
+// 逐行比对，保留共同的开头和结尾，避免反复扫描长章。
+function markChanges(left, right) {
+  const a = left.split('\n'), b = right.split('\n')
+  const old = document.createDocumentFragment(), current = document.createDocumentFragment()
+  let endA = a.length, endB = b.length
+  while (endA && endB && a[endA-1] === b[endB-1]) { endA--; endB-- }
+  function add(parent, line, start, end) {
+    if (!line.length) return
+    const stop = line.length - end
+    parent.append(line.slice(0,start).join(''))
+    if (stop > start) parent.append(node('mark',line.slice(start,stop).join('')))
+    parent.append(line.slice(stop).join(''))
+  }
+  for (let i=0; i<Math.max(endA,endB); i++) {
+    if (i && i<endA) old.append('\n')
+    if (i && i<endB) current.append('\n')
+    const x = i<endA ? a[i] : '', y = i<endB ? b[i] : ''
+    if (x === y) { old.append(x); current.append(y); continue }
+    const l = Array.from(x), r = Array.from(y), size = Math.min(l.length,r.length)
+    let start=0, end=0
+    while (start<size && l[start]===r[start]) start++
+    while (end<size-start && l[l.length-end-1]===r[r.length-end-1]) end++
+    add(old,l,start,end)
+    add(current,r,start,end)
+  }
+  const tail = a.slice(endA).join('\n')
+  old.append((endA && endA<a.length ? '\n' : '') + tail)
+  current.append((endB && endB<b.length ? '\n' : '') + tail)
+  el('old').replaceChildren(old)
+  el('current').replaceChildren(current)
+}
+function compareText(body, summary, facts) {
+  return [body, summary && '摘要 · ' + summary, facts && facts !== '{}' && '事实记录\n' + facts].filter(Boolean).join('\n\n')
+}
+function compareVersion(old, id) {
+  const {摘要, ...facts} = JSON.parse(old.facts)
+  const previous = compareText(old.body, 摘要, JSON.stringify(facts, null, 2))
+  const current = compareText(el('body').value, el('summary').value, el('facts').value)
+  put('old-label','旧稿 · v' + id)
+  put('compare-heading','第' + page.number + '章 · 版本对照' + (previous === current ? '（内容相同）' : ''))
+  markChanges(previous,current)
+  el('old').scrollTop = el('current').scrollTop = 0
+}
 function render(data) {
+  if (!page) setTheme(data.theme)
   clearEra()
   if (page?.number !== data.number) style = null
   el('auto-record').checked = false
@@ -472,9 +525,8 @@ function render(data) {
     const button = node('button', 'v' + v.id + ' · ' + new Date(v.created.replace(' ','T') + 'Z').toLocaleString())
     button.onclick = () => run(async () => {
       const old = await api('preview', {id:v.id})
-      const dialog = document.querySelector('dialog')
-      put('current', el('body').value + '\n\n' + el('summary').value + '\n' + el('facts').value)
-      put('old', old.body + '\n\n' + JSON.stringify(JSON.parse(old.facts), null, 2))
+      const dialog = el('compare-panel')
+      compareVersion(old, v.id)
       dialog.returnValue = ''
       dialog.onclose = () => {
         if (dialog.returnValue === 'restore' && canLeave()) run(async () => render(await api('restore', {id:v.id})))
