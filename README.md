@@ -1,6 +1,6 @@
 # AI小说创作系统
 
-**v2.2.0** · 用 Markdown 管理长篇小说，在本地写作、审稿和导出。核心命令只需要 Python 3.10 或更高版本。
+**v2.2.1** · 用 Markdown 管理长篇小说，在本地写作、审稿和导出。核心命令只需要 Python 3.10 或更高版本。
 
 ## 从第一章开始
 
@@ -19,7 +19,7 @@ python novel-assistant/scripts/novel.py check books/示例 1
 python novel-assistant/scripts/novel.py export books/示例 1
 ~~~
 
-检查会报告空稿、章号错误、重复行和引号异常。旧版三个检查命令仍接受原有参数，统一输出 JSON。返回码 0 表示完成，1 表示正文错误，2 表示严格模式下有提示，3 表示输入异常。需要旧版乡土题材评分和趋势表时，可直接运行 `legacy_decider.py --project books/示例 --chapter 1`。它的启发式打分只供参考。
+检查会报告空稿、章号错误、重复行和引号异常。旧版三个检查命令仍接受原有参数，统一输出 JSON。返回码 0 表示完成，1 表示正文错误，2 表示严格模式下有提示，3 表示输入异常。需要旧版乡土题材评分和趋势表时，可直接运行 `novel-assistant/scripts/legacy_decider.py --project books/示例 --chapter 1`。它的启发式打分只供参考。
 
 导出的 UTF-8 文本保存在作品的 `导出/chapters/书名/` 下。默认保留已有文件，确认替换时加 `--force`。作品和个人资料请存放在已忽略的 `books/` 内。升级旧仓库前先在仓库外备份作品和个人目录，本版已从版本管理中移除这些文件。
 
