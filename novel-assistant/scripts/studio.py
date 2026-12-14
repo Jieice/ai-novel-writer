@@ -1,14 +1,67 @@
 """单书本机工作台。"""
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from codecs import getincrementaldecoder
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import subprocess
 import sqlite3
+from threading import Lock, Thread, Timer
 
 from export import export
 from review import inspect_text
 import memory as m
 
 WEB = Path(__file__).resolve().parents[1] / 'web'
+WRITE_TIMEOUT = 180
+
+
+def load_model_config(path):
+    if path is None:
+        return {}, WRITE_TIMEOUT
+    config = json.loads(path.read_text(encoding='utf-8-sig'))
+    if not isinstance(config, dict):
+        raise ValueError('模型配置必须是 JSON 对象')
+    timeout = config.pop('超时秒数', WRITE_TIMEOUT)
+    if type(timeout) is not int or not 1 <= timeout <= 3600:
+        raise ValueError('模型超时秒数需为 1 到 3600 的整数')
+    for name, command in config.items():
+        if (not isinstance(name, str) or not name.strip() or not isinstance(command, list)
+                or not command or any(not isinstance(arg, str) or '\0' in arg for arg in command)
+                or not Path(command[0]).is_absolute()):
+            raise ValueError('模型命令需为字符串数组，首项为程序绝对路径')
+    return config, timeout
+
+
+def prepare_write(root, data, models):
+    n = data.get('n')
+    if type(n) is not int or not 1 <= n <= 2**63-1:
+        raise ValueError('章号无效')
+    model = data.get('model')
+    if not isinstance(model, str) or model not in models:
+        raise ValueError('请选择已配置的模型')
+    mode = data.get('mode')
+    if mode not in ('续写', '润色'):
+        raise ValueError('写作模式无效')
+    body = data.get('body', '')
+    selection = data.get('selection', '')
+    instruction = data.get('instruction', '')
+    if not all(isinstance(value, str) for value in (body, selection, instruction)):
+        raise ValueError('正文、选段和要求必须是文本')
+    if mode == '润色' and (not selection.strip() or selection not in body):
+        raise ValueError('请先在正文中选中要润色的文字')
+    if mode == '续写' and selection:
+        raise ValueError('续写模式不接受选段')
+    with m.database(root) as db:
+        if not db.execute('SELECT 1 FROM current WHERE n=?', (n,)).fetchone():
+            latest = db.execute('SELECT coalesce(max(n),0) FROM current').fetchone()[0]
+            if n != latest + 1:
+                raise ValueError('请重新载入目录')
+    context = m.context(root, n)
+    task = ('仅润色选段，保持原意、人物视角与情节事实，只输出润色后的文字。'
+            if mode == '润色' else '基于正文续写本章，只输出新增正文，不重复已有正文，也不提前引用后文信息。')
+    packet = dict(章号=n, 模式=mode, 任务=task, 写前记忆=context, 选段=selection,
+                  正文=body, 要求=instruction)
+    return models[model], packet
 
 
 def load(root, n):
@@ -26,13 +79,15 @@ def load(root, n):
                 facts=json.loads(row['facts']) if row else {}, **report)
 
 
-def dispatch(root, data):
+def dispatch(root, data, models=None):
     op = data['op']
     n = data.get('n', 0)
     if type(n) is not int or not (0 <= n <= 2**63-1) or (not n and op != 'load'):
         raise ValueError('章号无效')
     if op == 'load':
-        return load(root, n)
+        result = load(root, n)
+        result['models'] = sorted((models or {}).keys())
+        return result
     if op == 'search':
         before = None if data.get('whole') is True else n
         return m.search(root, data['query'], before, data.get('offset', 0))
@@ -91,15 +146,111 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > 8 * 1024 * 1024:
                 return self.send_error(413)
             data = json.loads(self.rfile.read(length))
-            self.reply(dispatch(self.server.root, data))
+            if data.get('op') == 'write':
+                command, packet = prepare_write(self.server.root, data, self.server.models)
+                if not self.server.write_lock.acquire(blocking=False):
+                    return self.reply(dict(error='已有模型任务正在运行'), status=409)
+                try:
+                    self.stream_write(command, packet)
+                finally:
+                    self.server.write_lock.release()
+            else:
+                self.reply(dispatch(self.server.root, data, self.server.models))
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
             self.reply(dict(error=str(exc)), status=400)
 
+    def stream_write(self, command, packet):
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; object-src 'none'")
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        process = None
+        timer = None
+        timed_out = False
+        input_failed = False
+        try:
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL)
 
-def serve(root, port):
+            def stop_on_timeout():
+                nonlocal timed_out
+                if process.poll() is None:
+                    timed_out = True
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
+
+            timer = Timer(self.server.write_timeout, stop_on_timeout)
+            timer.daemon = True
+            timer.start()
+
+            # 并行读写管道，避免适配器提前输出时与长正文互相阻塞。
+            def send_task():
+                nonlocal input_failed
+                try:
+                    with process.stdin:
+                        process.stdin.write(json.dumps(packet).encode('utf8'))
+                except OSError:
+                    input_failed = True
+
+            sender = Thread(target=send_task, daemon=True)
+            sender.start()
+            decoder = getincrementaldecoder('utf-8')()
+            has_text = False
+            while True:
+                chunk = process.stdout.read1(4096)
+                text = decoder.decode(chunk, final=not chunk)
+                if text:
+                    has_text |= bool(text.strip())
+                    self.write_event(dict(text=text))
+                if not chunk:
+                    break
+            code = process.wait()
+            sender.join()
+            if timed_out:
+                error = '模型运行超时'
+            elif code:
+                error = f'模型命令退出，状态码 {code}，请检查本地适配器'
+            elif input_failed:
+                error = '模型未完整接收写作任务'
+            elif not has_text:
+                error = '模型没有生成内容'
+            else:
+                error = None
+            self.write_event(dict(error=error, done=True) if error else dict(done=True))
+        except (OSError, UnicodeError) as exc:
+            if isinstance(exc, UnicodeError):
+                message = '请检查模型输出是否为 UTF-8 文本'
+            else:
+                message = '模型通信失败' if process else '无法启动模型命令，请检查本地配置'
+            try:
+                self.write_event(dict(error=message, done=True))
+            except OSError:
+                pass
+        finally:
+            if timer:
+                timer.cancel()
+            if process:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+                process.stdout.close()
+
+    def write_event(self, event):
+        self.wfile.write(json.dumps(event, ensure_ascii=False).encode('utf-8') + b'\n')
+        self.wfile.flush()
+
+
+def serve(root, port, models=None, timeout=WRITE_TIMEOUT):
     m.sync(root)
-    with HTTPServer(('127.0.0.1', port), Handler) as server:
+    with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
         server.root = root
+        server.models = models or {}
+        server.write_timeout = timeout
+        server.write_lock = Lock()
         print(f'http://127.0.0.1:{server.server_port}/', flush=True)
         try:
             server.serve_forever()

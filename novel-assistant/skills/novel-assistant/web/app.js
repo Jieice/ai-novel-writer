@@ -1,6 +1,6 @@
 const el = id => document.getElementById(id)
 const put = (id, value) => el(id).textContent = value
-let page, dirty = false, busy = false
+let page, pendingWrite, dirty = false, busy = false
 const node = (tag, text) => {
   const element = document.createElement(tag)
   element.textContent = text
@@ -16,15 +16,31 @@ async function api(op, fields = {}) {
   if (!result.ok) throw Error(data.error)
   return data
 }
-async function run(action) {
+async function run(action, writing = false) {
   if (busy) return
   busy = true
   put('notice', '')
-  document.querySelectorAll('textarea').forEach(t => t.readOnly = true)
-  try { await action() } catch (e) { put('notice', e.message) }
+  const controls = [...document.querySelectorAll('button,input,select,textarea')]
+  const states = controls.map(control => [control, control.disabled, control.readOnly])
+  controls.forEach(control => {
+    if (control.matches('textarea')) control.readOnly = true
+    else control.disabled = true
+  })
+  try { await action() } catch (e) {
+    put('notice', e.message)
+    if (writing) {
+      pendingWrite = null
+      put('write-status', '生成未完成，请核对提示后重试。')
+    }
+  }
   finally {
     busy = false
-    document.querySelectorAll('textarea').forEach(t => t.readOnly = false)
+    states.forEach(([control, disabled, readOnly]) => {
+      if (control.id !== 'generate' && control.id !== 'accept') control.disabled = disabled
+      control.readOnly = readOnly
+    })
+    el('generate').disabled = !page?.models?.length
+    el('accept').disabled = !pendingWrite
   }
 }
 function count() {
@@ -33,8 +49,20 @@ function count() {
 function render(data) {
   resetSearch()
   el('whole').checked = false
+  const models = data.models ?? page?.models ?? []
   page = data
+  page.models = models
   dirty = false
+  pendingWrite = null
+  const selected = el('model').value
+  el('writer').hidden = !models.length
+  el('model').replaceChildren()
+  for (const name of models) el('model').append(new Option(name, name))
+  if (models.includes(selected)) el('model').value = selected
+  else if (models.includes('默认')) el('model').value = '默认'
+  el('preview').value = ''
+  el('accept').disabled = true
+  put('write-status', '续写会追加到章末。润色前请先在正文选中文字。')
   put('title', data.title)
   put('number', '第' + data.number + '章')
   put('status', data.revision ? '已保存 · v' + data.revision : '新草稿')
@@ -130,9 +158,99 @@ el('search').onsubmit = event => {
   searchChapters()
 }
 el('more').onclick = searchChapters
+el('generate').onclick = () => run(async () => {
+  const body = el('body').value
+  const mode = el('mode').value
+  const start = el('body').selectionStart
+  const end = el('body').selectionEnd
+  const selection = mode === '润色' ? body.slice(start, end) : ''
+  const request = {op:'write', n:page.number, model:el('model').value, mode,
+    body, selection, instruction:el('instruction').value}
+  pendingWrite = null
+  el('accept').disabled = true
+  el('preview').value = ''
+  put('write-status', '正在生成预览……')
+  const response = await fetch('/book', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(request)
+  })
+  if (response.status === 413) throw Error('单章请求超过 8 MiB')
+  if (!response.ok) {
+    const error = await response.json()
+    throw Error(error.error || '生成请求失败')
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = '', complete = false
+  const handle = line => {
+    if (!line) return
+    const event = JSON.parse(line)
+    if (typeof event.text === 'string') {
+      el('preview').value += event.text
+      el('preview').scrollTop = el('preview').scrollHeight
+    }
+    if (event.error) throw Error(event.error)
+    if (event.done) complete = true
+  }
+  try {
+    while (true) {
+      const {done, value} = await reader.read()
+      buffer += decoder.decode(value || new Uint8Array(), {stream:!done})
+      let newline
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        handle(buffer.slice(0, newline))
+        buffer = buffer.slice(newline + 1)
+      }
+      if (done) break
+    }
+    if (buffer) handle(buffer)
+  } catch (error) {
+    await reader.cancel().catch(() => {})
+    throw error
+  }
+  if (!complete) throw Error('模型连接中断，预览未完成')
+  const text = el('preview').value.replace(/\n$/, '')
+  if (!text.trim()) throw Error('模型没有生成内容')
+  el('preview').value = text
+  pendingWrite = {body, start, end, mode, text}
+  put('write-status', (mode === '润色' ? '采纳将替换原选段。' : '采纳将追加到章末。') + '请核对人物和情节，采纳后仍需保存。')
+}, true)
+el('accept').onclick = () => {
+  if (!pendingWrite || busy) return
+  if (el('body').value !== pendingWrite.body) {
+    put('notice', '正文在生成后发生变化，请重新生成预览。')
+    return
+  }
+  const {body, start, end, mode, text} = pendingWrite
+  if (mode === '润色') {
+    el('body').value = body.slice(0, start) + text + body.slice(end)
+    el('body').setSelectionRange(start, start + text.length)
+  } else {
+    const separator = body && !body.endsWith('\n') ? '\n' : ''
+    el('body').value = body + separator + text
+    el('body').setSelectionRange(el('body').value.length, el('body').value.length)
+  }
+  el('body').focus()
+  dirty = true
+  if (event.target.id === 'body' && pendingWrite) {
+    pendingWrite = null
+    el('accept').disabled = true
+    put('write-status', '正文已修改，请重新生成预览。')
+  }
+  count()
+  put('status', '尚未保存')
+  put('notice', '')
+  put('write-status', '预览已采纳，保存版本后才会写入作品。')
+  pendingWrite = null
+  el('accept').disabled = true
+}
 document.oninput = event => {
   if (!event.target.matches('textarea')) return
   dirty = true
+  if (event.target.id === 'body' && pendingWrite) {
+    pendingWrite = null
+    el('accept').disabled = true
+    put('write-status', '正文已修改，请重新生成预览。')
+  }
   count()
   put('status', '尚未保存')
 }

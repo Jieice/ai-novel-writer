@@ -85,10 +85,12 @@ def main():
     web = sub.add_parser('studio', help='本机写作工作台')
     web.add_argument('root', type=Path)
     web.add_argument('--port', type=int, default=0)
+    web.add_argument('--models', type=Path, help='本地模型命令配置 JSON 文件')
     a = parser.parse_args()
     if a.cmd == 'studio':
-        from studio import serve
-        return serve(a.root, a.port)
+        from studio import load_model_config, serve
+        models, timeout = load_model_config(a.models)
+        return serve(a.root, a.port, models, timeout)
     if getattr(a, 'number', 1) < 1:
         parser.error('章号必须大于零')
     if a.cmd == 'init':
