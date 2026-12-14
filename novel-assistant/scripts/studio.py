@@ -13,6 +13,7 @@ from review import inspect_chapter, inspect_text
 import era_audit
 import continuity
 import recorder
+import outline
 import drafts
 import memory as m
 import model_api as ai
@@ -135,6 +136,10 @@ def dispatch(root, data, models=None):
         return result
     if isinstance(op, str) and op.startswith('era_'):
         return era_audit.manage(root, data)
+    if op == 'outline':
+        return outline.read(root)
+    if op == 'outline_save':
+        return outline.save(root, data)
     if op == 'save_memory':
         base = data['base']
         if type(base) is not int or type(data['revision']) is not int or data['facts'] is None:
@@ -245,6 +250,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
+                  '/outline.js': ('outline.js', 'text/javascript'),
                   '/drafts.js': ('drafts.js', 'text/javascript'),
                   '/recorder.js': ('recorder.js', 'text/javascript'),
                   '/world.js': ('world.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
@@ -264,10 +270,12 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > 8 * 1024 * 1024:
                 return self.send_error(413)
             data = json.loads(self.rfile.read(length))
-            if data.get('op') in ('write', 'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
+            if data.get('op') in ('write', 'outline_generate', 'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
                     return self.reply(dict(error='已有模型任务正在运行'), status=409)
                 try:
+                    if data['op'] == 'outline_generate':
+                        return self.reply(outline.generate(data, self.server.models, self.server.write_timeout))
                     if data['op'] == 'suggest':
                         return self.reply(recorder.suggest(self.server.root, data, self.server.models,
                                                            self.server.write_timeout))

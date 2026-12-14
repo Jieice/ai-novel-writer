@@ -172,3 +172,12 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #volume-rows input{min-width:0;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--edge);padding:7px;border-radius:6px}
 #volume-info{color:var(--error)}#export-volume{max-width:100%}
 @media(max-width:850px){nav{max-height:310px}#list.grouped{display:block}#list.grouped button{max-width:100%;width:100%}#volume-panel{padding:12px}#volume-rows button{padding:5px}}
+
+#open-outline{width:100%;margin-bottom:6px;color:var(--sea)}
+#outline-panel{max-height:94dvh;overflow-wrap:anywhere}
+.plan-fields,.plan-edit{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:12px}
+.plan-edit{grid-template-columns:repeat(2,minmax(0,1fr))}
+#outline-panel label:not(.voice-row label){display:grid;gap:4px;min-width:0}
+.plan-fields input,.plan-fields select{min-width:0;width:100%;background:var(--paper);color:var(--ink);padding:8px;border:1px solid var(--edge);border-radius:6px}
+#outline-panel textarea{color:var(--ink);font-size:15px}#outline-info{color:var(--sea)}
+@media(max-width:680px){.plan-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.plan-edit{display:block}.plan-edit textarea{height:24vh}#outline-panel{padding:14px}nav{max-height:360px}}

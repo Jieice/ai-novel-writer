@@ -93,6 +93,9 @@ def complete(item, packet, timeout):
         headers['Authorization'] = 'Bearer ' + item.key
     if packet is None:
         messages = [dict(role='user', content='请只回复 OK。')]
+    elif packet['模式'] == '大纲规划':
+        messages = [dict(role='system', content=packet['指令']),
+                    dict(role='user', content=json.dumps(packet['规划'], ensure_ascii=False))]
     elif packet['模式'] == '提取记忆':
         payload = {key: packet[key] for key in ('章号', '章前', '正文')}
         messages = [dict(role='system', content=packet['指令']),
