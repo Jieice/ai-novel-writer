@@ -98,7 +98,7 @@ def complete(item, packet, timeout):
                        if packet['模式'] == '续写' else '只改写选段，不续写，不增加情节，只返回改写后的选段。')
         prompt = '\n'.join(['写前记忆（仅供参考）', json.dumps(packet['写前记忆'], ensure_ascii=False),
                             f"第{packet['章号']}章正文", packet['正文'], '选段', packet['选段'],
-                            '作者要求', packet['要求'], instruction])
+                            instruction, '作者要求（优先遵守指定的篇幅、格式和语气）', packet['要求']])
         messages = [dict(role='system', content='你是中文小说编辑。只返回小说正文，不输出分析、标题或任务记录。'),
                     dict(role='user', content=prompt)]
     payload = dict(model=item.model, messages=messages, temperature=item.temperature, stream=False,

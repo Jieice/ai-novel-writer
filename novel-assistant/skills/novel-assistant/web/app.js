@@ -126,7 +126,159 @@ async function changeProfile(op) {
 form.onsubmit = e => { e.preventDefault(); changeProfile('save_profile') }
 el('test-profile').onclick = () => changeProfile('test_profile')
 el('remove-profile').onclick = () => changeProfile('delete_profile')
+const stylePanel = el('style-panel')
+let style = null, library, picked
+function updateStyle(value) {
+  style = value
+  el('style-state').hidden = !style
+  put('style-state', style ? [style.speaker, '用梗 · ' + style.level, ...style.terms].filter(Boolean).join(' / ') : '')
+}
+function loadVoice() {
+  const voice = library.voices.find(v => v.name === el('speaker').value)
+  el('voice-name').value = voice?.name || ''
+  el('voice-role').value = voice?.role || '随原文'
+  el('voice-note').value = voice?.note || ''
+  el('voice-delete').hidden = !voice
+}
+function showVoices(name) {
+  el('speaker').replaceChildren(new Option('不指定人物 / 新建',''), ...library.voices.map(v => new Option(v.name,v.name)))
+  if (library.voices.some(v => v.name === name)) el('speaker').value = name
+  loadVoice()
+}
+function filterTerms() {
+  const q = el('term-query').value.trim().toLowerCase()
+  const list = el('term-list')
+  list.replaceChildren()
+  const visible = library.terms.filter(t => picked.has(t.title) || [t.title,t.tags,t.summary].some(s => s.toLowerCase().includes(q)))
+  visible.sort((a,b) => Number(picked.has(b.title))-Number(picked.has(a.title)) ||
+    Number(b.title.toLowerCase() === q)-Number(a.title.toLowerCase() === q) || Number(b.hot)-Number(a.hot))
+  for (const term of visible) {
+    const label = node('label',''), box = document.createElement('input')
+    box.type = 'checkbox'
+    box.checked = picked.has(term.title)
+    box.setAttribute('aria-label',term.title)
+    box.onchange = () => {
+      if (box.checked) {
+        if (el('level').selectedIndex === 0) el('level').selectedIndex = 1
+        if (picked.size >= el('level').selectedIndex) {
+          box.checked = false
+          put('style-info','已达当前档位上限，请先取消其他词条或提高强度。')
+          return
+        }
+        picked.add(term.title)
+      } else picked.delete(term.title)
+      showPicked()
+    }
+    label.append(box, node('strong',term.title),node('p',term.summary),
+      node('span',[term.source,term.updated && '词条更新 ' + term.updated,term.heat].filter(Boolean).join(' · ')),node('span',term.tags))
+    list.append(label)
+  }
+  if (!visible.length) put('term-list','本地暂无匹配，试试别的说法。')
+}
+function showPicked() {
+  put('picked', picked.size ? '已选 ' + [...picked].join('、') : '')
+  put('style-preview','')
+}
+function showLibrary() {
+  el('hot-list').replaceChildren()
+  el('hotboards').hidden = !library.boards.length
+  for (const board of library.boards) {
+    el('hot-list').append(node('strong',board.site + ' · ' + board.day))
+    for (const title of board.titles) {
+      const button = node('button',title)
+      button.onclick = () => { el('term-query').value = title.slice(0,40); filterTerms() }
+      el('hot-list').append(button)
+    }
+  }
+  filterTerms()
+  showPicked()
+}
+function networkControls() {
+  el('lookup').disabled = el('refresh-terms').disabled = !el('online').checked
+}
+stylePanel.onclose = () => { el('online').checked = false; networkControls() }
+stylePanel.oninput = () => {put('style-preview','');put('style-info','')}
+el('online').onchange = networkControls
+el('term-query').oninput = filterTerms
+el('speaker').onchange = loadVoice
+el('level').onchange = () => {
+  picked = new Set([...picked].slice(0,el('level').selectedIndex))
+  showPicked()
+  filterTerms()
+}
+el('open-style').onclick = () => run(async () => {
+  library = await api('slang')
+  picked = new Set(style?.terms || [])
+  el('term-query').value = ''
+  el('period-row').hidden = !library.period
+  el('modern').checked = !!style?.modern
+  el('level').value = style?.level || '关闭'
+  put('book-genre',library.genre)
+  put('style-info','')
+  el('voice-role').replaceChildren(...library.roles.map(name => new Option(name,name)))
+  showVoices(style?.speaker)
+  showLibrary()
+  stylePanel.showModal()
+  stylePanel.scrollTop = 0
+})
+el('style-close').onclick = () => stylePanel.close()
+async function styleAction(task) {
+  await run(async () => {
+    try { await task() } catch(e) { put('style-info',e.message) }
+  })
+  networkControls()
+}
+function refreshTerms(lookup) {
+  if (!el('online').checked) return
+  const keyword = lookup ? el('term-query').value.trim() : ''
+  if (lookup && !keyword) return put('style-info','请先输入要查询的词。')
+  styleAction(async () => {
+    put('style-info','正在查询公开资料……')
+    library = await api('slang_refresh',{online:true,keyword})
+    put('style-info',library.notice)
+    if (!lookup) el('term-query').value = ''
+    showLibrary()
+  })
+}
+el('lookup').onclick = () => refreshTerms(true)
+el('refresh-terms').onclick = () => refreshTerms(false)
+function saveVoice(remove) {
+  const name = remove ? el('speaker').value : el('voice-name').value.trim()
+  if (remove && !confirm('删除「' + name + '」的口吻？')) return
+  styleAction(async () => {
+    library = await api(remove ? 'voice_delete' : 'voice_save', {name,role:el('voice-role').value,note:el('voice-note').value})
+    if (remove && style?.speaker === name) updateStyle({...style,speaker:''})
+    showVoices(remove ? '' : name)
+    put('style-info', library.notice)
+    put('style-preview','')
+  })
+}
+el('voice-save').onclick = () => saveVoice(false)
+el('voice-delete').onclick = () => saveVoice(true)
+function previewStyle(apply) {
+  const speaker = el('speaker').value
+  const saved = library.voices.find(v => v.name === speaker)
+  if (el('voice-name').value.trim() !== speaker || el('voice-note').value.trim() !== (saved?.note || '') || el('voice-role').value !== (saved?.role || '随原文')) {
+    return put('style-info','请先填写人物名并保存口吻，或重新选择已有的人物。')
+  }
+  const modern = el('modern').checked
+  const level = el('level').value
+  if (library.period && !modern && level !== '关闭') return put('style-info','当前题材默认保留时代用语，请关闭用梗或勾选允许现代网络梗。')
+  const value = {speaker,level,modern,terms:[...picked]}
+  styleAction(async () => {
+    const body = el('body')
+    const selection = el('mode').value === '润色' && body.value.slice(body.selectionStart,body.selectionEnd)
+    const result = await api('style_preview',{style:value,excerpt:selection || Array.from(body.value).slice(-500).join('')})
+    if (!apply) return put('style-preview',result.text || '本次生成沿用原文，不附加口吻或词条。')
+    updateStyle(result.text ? value : null)
+    stylePanel.close()
+    put('notice',page.models.length ? '设置已应用，下次生成生效。' : '设置已应用。要生成预览，请先添加模型。')
+  })
+}
+el('style-check').onclick = () => previewStyle(false)
+el('style-apply').onclick = () => previewStyle(true)
 function render(data) {
+  if (page?.number !== data.number) updateStyle(null)
   resetSearch()
   el('whole').checked = false
   const models = data.models ?? page?.models ?? []
@@ -238,7 +390,7 @@ el('generate').onclick = () => run(async () => {
   const start = el('body').selectionStart
   const end = el('body').selectionEnd
   const selection = mode === '润色' ? body.slice(start, end) : ''
-  const request = {op:'write', n:page.number, model:el('model').value, mode,
+  const request = {op:'write', style, n:page.number, model:el('model').value, mode,
     profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:el('instruction').value}
   pendingWrite = null
   el('accept').disabled = true

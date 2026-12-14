@@ -12,6 +12,7 @@ from export import export
 from review import inspect_text
 import memory as m
 import model_api as ai
+import slang
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
 WRITE_TIMEOUT = 180
@@ -63,6 +64,9 @@ def prepare_write(root, data, models):
             if mode == '润色' else '基于正文续写本章，只输出新增正文，不重复已有正文，也不提前引用后文信息。')
     packet = dict(章号=n, 模式=mode, 任务=task, 写前记忆=context, 选段=selection,
                   正文=body, 要求=instruction)
+    style = slang.guidance(root, data.get('style'), selection or body[-500:], context['previous'])
+    if style:
+        packet['要求'] = (style + '\n' + instruction).strip()
     return models[model], packet
 
 
@@ -90,6 +94,10 @@ def dispatch(root, data, models=None):
         result = load(root, n)
         result['models'] = sorted((models or {}).keys())
         return result
+    if op in ('slang', 'slang_refresh', 'voice_save', 'voice_delete'):
+        return slang.manage(root, data)
+    if op == 'style_preview':
+        return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], m.context(root, n)['previous']))
     if op == 'search':
         before = None if data.get('whole') is True else n
         return m.search(root, data['query'], before, data.get('offset', 0))

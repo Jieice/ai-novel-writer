@@ -99,6 +99,12 @@ def self_test(app):
                     with client.open(app.url + asset, timeout=10) as result:
                         if not result.read():
                             raise ValueError(asset)
+                probe = dict(op='style_preview', n=1, style=dict(level='自然'), excerpt='老板又让大家加班。')
+                req = Request(app.url + 'book', json.dumps(probe).encode(),
+                              {'Content-Type': 'application/json', 'Origin': app.url.rstrip('/')})
+                with client.open(req, timeout=10) as result:
+                    if '用梗强度' not in json.load(result)['text']:
+                        raise ValueError('写作要求预览失败')
                 data = dict(op='save', n=1, revision=0, body='水落石出。', facts={}) if new else dict(op='load')
                 req = Request(app.url + 'book', json.dumps(data).encode(),
                               {'Content-Type':'application/json', 'Origin':app.url.rstrip('/')})

@@ -49,3 +49,22 @@ dialog{width:min(920px,94vw);border:none;border-radius:12px;color:inherit;paddin
 #settings-info[data-error=true]{color:#963c28}
 #destination{font-size:12px;overflow-wrap:anywhere;margin:4px 0}
 @media(max-width:510px){#settings-panel{padding:16px}#settings-form{gap:10px}.settings-actions button{padding:6px 9px}.brand{flex:1 0 55%}#status{margin-right:auto}}
+
+
+#style-panel{width:min(840px,96vw);background:var(--paper);max-height:94dvh}
+.style-head,.voice-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.style-head h2{font-size:20px;margin:0}.style-head span{margin-right:auto;color:var(--sea)}
+.style-head{border-bottom:1px solid var(--line);padding-bottom:12px}
+.style-grid{display:grid;grid-template-columns:2fr 3fr;gap:26px;padding:16px 0 8px}
+.style-grid section{min-width:0}.style-grid label:not([hidden]){display:block;margin:8px 0}
+.style-grid select,.style-grid input:not([type=checkbox]){display:block;color:var(--ink);font:14px system-ui;width:100%;min-width:0;margin:4px 0;padding:9px;border-radius:7px;border:1px solid #bbcfc6}
+.style-grid button{font-size:13px;padding:5px 10px}.style-grid p{margin:8px 0;font-size:12px}
+.style-grid input{accent-color:var(--sea)}.style-grid .voice-row{justify-content:flex-start}
+#term-list,#hot-list{max-height:240px;overflow:auto;overflow-wrap:anywhere}
+#hot-list{max-height:145px}#hot-list button{border:none;text-align:left}
+#term-list label{padding:10px;background:#eff5f0;border-radius:8px;cursor:pointer}
+#term-list strong{color:var(--ink)}#term-list span{display:block;font-size:12px;color:#49675f}#term-list p{margin:3px 0}
+#style-info,#style-preview,#picked,#style-state{color:var(--sea);overflow-wrap:anywhere;font-size:13px}
+#style-info{color:#99572a}#style-preview:not(:empty){padding:10px 14px;margin:10px 0;background:#eff5f0;border-radius:8px;white-space:pre-wrap}
+#style-panel>.voice-row{border-top:1px solid var(--line);padding-top:14px;margin-top:10px}
+@media(max-width:700px){.style-grid{display:block}.style-grid section+section{margin-top:18px}#style-panel{padding:16px}.tools{flex-wrap:wrap}.tools button{font-size:13px}#style-panel>.voice-row button{font-size:13px;padding:7px 10px}}

@@ -5,14 +5,14 @@
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
 <button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
 <main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div id="list"></div></nav>
-<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="check">检查</button><button id="export">导出</button></div>
+<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-style">口吻与热梗</button><button id="check">检查</button><button id="export">导出</button></div>
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
 <section id="writer" hidden><h2>AI 生成预览</h2><div class="writer-controls">
 <label>模型<select id="model" aria-label="模型"></select></label>
 <label>方式<select id="mode" aria-label="生成方式"><option>续写</option><option>润色</option></select></label>
 <label class="instruction">写作要求<input id="instruction" aria-label="写作要求" placeholder="可选，例如保持克制、少用形容词"></label>
 <button id="generate" disabled>生成预览</button><button id="accept" disabled>采纳到正文</button></div>
-<p id="destination"></p><p id="write-status" role="status">生成内容只进入预览，采纳后仍需手动保存。</p>
+<p id="style-state" hidden></p><p id="destination"></p><p id="write-status" role="status">生成内容只进入预览，采纳后仍需手动保存。</p>
 <textarea id="preview" aria-label="生成内容预览" rows="4" readonly placeholder="生成内容会显示在这里，不会自动修改正文。"></textarea></section>
 <div id="notice" role="alert"></div></article>
 <aside><section id="reminders" aria-live="polite" hidden></section>
@@ -41,4 +41,29 @@
 <div id="settings-info" class="wide" role="status"></div>
 <div class="wide settings-actions"><button type="button" id="remove-profile">删除</button><button type="button" id="cancel-settings">关闭</button><button type="button" id="test-profile">测试连接</button><button class="primary" id="save-profile">保存配置</button></div>
 </form></dialog>
+<dialog id="style-panel" aria-labelledby="style-title">
+<div class="style-head"><h2 id="style-title">口吻与热梗</h2><span id="book-genre"></span><button id="style-close">关闭</button></div>
+<div class="style-grid">
+<section><h2>人物口吻</h2>
+<label>本书人物<select id="speaker"></select></label>
+<label>人物名<input id="voice-name" maxlength="40" placeholder="例如，阿禾"></label>
+<label>说话习惯<select id="voice-role"></select></label>
+<label>补充说明<input id="voice-note" maxlength="180" placeholder="例如，紧张时爱反问"></label>
+<div class="voice-row"><button id="voice-delete">删除</button><button id="voice-save">保存人物口吻</button></div>
+<h2>用梗强度</h2>
+<select id="level" aria-label="用梗强度"><option>关闭</option><option value="自然">自然 · 最多 1 处</option><option value="活跃">活跃 · 最多 2 处</option><option value="高强度">高强度 · 最多 3 处</option></select>
+<label id="period-row" hidden><input type="checkbox" id="modern"> 允许本书使用现代网络梗</label>
+<p>不选词时按选段或章末场景推荐，用量由模型掌握。手选的网络词条及释义会随生成要求发送给模型。人物资料保存在本机。切换章节会重置本次选择。</p>
+</section>
+<section><h2>热梗词库</h2>
+<input id="term-query" type="search" aria-label="筛选词库" maxlength="40" placeholder="查词或场景，例如职场、直播">
+<label><input type="checkbox" id="online"> 允许本次联网，关闭窗口后自动取消</label>
+<div class="voice-row"><button id="lookup" disabled>联网查词</button><button id="refresh-terms" disabled>更新词库与热榜</button></div>
+<p>查词只将输入的关键词发给梗百科。更新会读取梗百科、B 站和贴吧公开榜单，不发送书稿。</p>
+<details id="hotboards"><summary>查看热榜</summary><div id="hot-list"></div></details>
+<div id="term-list"></div><div id="picked"></div>
+</section></div>
+<div id="style-info" role="status"></div><div id="style-preview"></div>
+<div class="voice-row"><button id="style-check">预览写作要求</button><button class="primary" id="style-apply">应用到本章</button></div>
+</dialog>
 </body></html>
