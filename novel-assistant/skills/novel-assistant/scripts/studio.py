@@ -8,7 +8,7 @@ import sys
 import sqlite3
 from threading import Lock, Thread, Timer
 
-from export import export
+from export import export, export_book
 from review import inspect_chapter, inspect_text
 import era_audit
 import continuity
@@ -149,6 +149,8 @@ def dispatch(root, data, models=None):
         result = inspect_chapter(root, data['body'], n, year) if year else inspect_text(data['body'], n)
         result.setdefault('era', dict(year=None, hits=[], truncated=False))
         return dict(result, issues=draft['issues'])
+    if op == 'export_book':
+        return export_book(root, data['mode'], data.get('first'), data.get('last'))
     if op == 'export':
         return dict(path=str(export(root, n)))
     if op == 'preview':

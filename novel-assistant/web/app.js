@@ -841,6 +841,25 @@ el('check').onclick = () => run(async () => {
   eraReport(result.era,body)
   put('notice', [...result.errors, ...result.notes, ...(result.issues || page.issues)].join('\n') || '未发现格式问题')
 })
+el('book-export').onclick = () => {
+  if (!page.chapters.length) return put('notice','请先保存至少一章正文。')
+  el('export-first').value = page.chapters[0].n
+  el('export-last').value = page.chapters.at(-1).n
+  put('export-result',dirty ? '本章有未保存的修改，此次仅导出正式稿。' : '')
+  el('export-panel').showModal()
+}
+el('export-close').onclick = () => el('export-panel').close()
+el('export-form').onsubmit = event => {
+  event.preventDefault()
+  run(async () => {
+    put('export-result','正在导出……')
+    try {
+      const result = await api('export_book',{first:el('export-first').valueAsNumber,
+        last:el('export-last').valueAsNumber,mode:el('export-mode').value})
+      put('export-result','已导出 ' + result.count + ' 章，位置为 ' + result.path)
+    } catch (error) { put('export-result',error.message) }
+  })
+}
 el('export').onclick = () => run(async () => {
   if (dirty || !page.revision) throw Error('请先保存版本')
   put('notice', '已导出到 ' + (await api('export')).path)

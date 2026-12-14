@@ -10,7 +10,7 @@ import archives
 import editorial
 import memory
 
-from export import export
+from export import export, export_book
 from review import check
 
 GENRES = {
@@ -65,6 +65,11 @@ def main():
     sub.add_parser('sync').add_argument('root', type=Path)
     sub.add_parser('audit', help='复核全书已保存的章节事实与年代').add_argument('root', type=Path)
     sub.add_parser('stats').add_argument('root', type=Path)
+    batch = sub.add_parser('export-book', help='将已保存章节合并或分章导出')
+    batch.add_argument('root', type=Path)
+    batch.add_argument('--mode', choices=['single', 'split'], default='single')
+    batch.add_argument('--first', type=int)
+    batch.add_argument('--last', type=int)
     for name in ('check', 'export', 'save', 'context', 'history', 'restore', 'branch', 'review', 'extract'):
         p = sub.add_parser(name)
         p.add_argument('root', type=Path)
@@ -111,6 +116,8 @@ def main():
     elif a.cmd == 'audit':
         from continuity import audit
         result = audit(a.root)
+    elif a.cmd == 'export-book':
+        result = export_book(a.root, a.mode, a.first, a.last)
     elif a.cmd == 'stats':
         result = editorial.stats(a.root)
     elif a.cmd == 'branch':

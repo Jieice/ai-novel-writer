@@ -50,6 +50,21 @@ class ReliabilityTest(unittest.TestCase):
             self.assertNotIn('.novel/drafts.db', pack.namelist())
         self.assertEqual(self.body.read_text(encoding='utf8'), '正式稿')
 
+    def test_export_book_range_and_no_partial_files(self):
+        self.write('**潮起。**')
+        dispatch(self.book, dict(op='save', n=2, body='# 第2章 归港\n船到了。', facts={'摘要': '私密笔记'}, revision=0))
+        req = dict(op='export_book', n=2, mode='single')
+        first = Path(dispatch(self.book, req)['path'])
+        self.assertEqual(first.read_text(encoding='utf8').strip().split(), ['第1章', '潮起。', '第2章', '归港', '船到了。'])
+        again = Path(dispatch(self.book, req)['path'])
+        self.assertNotEqual(first, again)
+        split = Path(dispatch(self.book, dict(req, first=2, mode='split'))['path'])
+        self.assertEqual([file.name for file in split.iterdir()], ['002 第2章.txt'])
+        for values in (dict(first=True), dict(first=2,last=1), dict(last=3), dict(mode='bad')):
+            with self.assertRaises(ValueError):
+                dispatch(self.book, dict(req, **values))
+        self.assertEqual(len(list((self.book / '导出').iterdir())), 3)
+
     def test_failed_creation_leaves_no_chapter(self):
         self.note.write_text('手写笔记', encoding='utf8')
         with self.assertRaises(ValueError):

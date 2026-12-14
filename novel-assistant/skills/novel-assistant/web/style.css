@@ -159,3 +159,8 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #draft-rows span{display:block;color:var(--muted);font-size:13px}
 #draft-text{padding:12px;background:var(--card);max-height:32dvh}#draft-error,#draft-delete{color:var(--error)}
 @media(max-width:960px){header{gap:6px}#drafts,#settings{padding:5px 8px}#draft-panel{padding:14px}}
+
+#export-panel{width:min(680px,95vw);overflow-wrap:anywhere}
+#export-form{justify-content:flex-start;gap:12px}#export-form input{width:6em}
+#export-form input,#export-form select{font:inherit;background:var(--paper);color:var(--ink);border:1px solid var(--edge);border-radius:6px;padding:8px}
+#export-result{color:var(--sea);user-select:all}

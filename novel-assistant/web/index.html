@@ -6,7 +6,7 @@
 <select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select>
 <button id="drafts">草稿箱</button><button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
 <main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div id="list"></div></nav>
-<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button></div>
+<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
 <section id="era-report" aria-live="polite" hidden></section>
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
 <section id="writer" hidden><h2>AI 生成预览</h2><div class="writer-controls">
@@ -34,6 +34,14 @@
 <section class="present"><strong>当前稿</strong><pre id="current"></pre></section>
 </div>
 <form method="dialog"><button>关闭</button><button value="restore" class="primary">恢复此版本</button></form></dialog>
+<dialog id="export-panel" aria-labelledby="export-title">
+<div class="style-head"><h2 id="export-title">批量导出</h2><span>UTF-8 文本</span><button id="export-close">关闭</button></div>
+<p>仅导出已保存版本的正文。草稿、笔记和设定保留在作品里。每次生成新目录。</p>
+<form id="export-form" class="pack-controls">
+<label>从第 <input id="export-first" type="number" min="1" required> 章</label>
+<label>到第 <input id="export-last" type="number" min="1" required> 章</label>
+<select id="export-mode" aria-label="导出方式"><option value="single">合并成一个 TXT</option><option value="split">每章一个 TXT</option></select>
+<button class="primary">开始导出</button></form><p id="export-result" role="status"></p></dialog>
 <dialog id="draft-panel" aria-labelledby="draft-title">
 <div class="style-head"><h2 id="draft-title">草稿箱</h2><span>仅保存在本书本机目录</span><button id="draft-close">关闭</button></div>
 <p>选择暂存稿预览。载入后请核对正文和笔记，点「保存版本」才会写入正式稿。</p>
