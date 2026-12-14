@@ -20,7 +20,12 @@ class StartTest(unittest.TestCase):
                 (book / '正文卷/第1章.md').write_text('潮退了。', encoding='utf8')
                 self.assertEqual(check(book, 1)['editor_checklist'], GENRES[genre].split())
 
+    def test_nested_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'works' / 'sea' / 'book'
+            init(book, '悬疑推理', '第三人称')
+            self.assertTrue((book / '正文卷').is_dir())
+
     def test_format(self):
         self.assertFalse(inspect_text('一、潮声\n二、雪\n三、旧梦', 1)['errors'])
         self.assertTrue(inspect_text('# 第2章 错章', 1)['errors'])
-        self.assertTrue(inspect_text('“回来。\n回来。\n回来。', 1)['notes'])

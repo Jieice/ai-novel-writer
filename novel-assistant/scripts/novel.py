@@ -54,7 +54,12 @@ def main():
         p = sub.add_parser(name)
         p.add_argument('root', type=Path)
         p.add_argument('number', type=int)
-        if name == 'branch':
+        if name == 'check':
+            p.add_argument('--strict', action='store_true')
+        elif name == 'export':
+            p.add_argument('--output', type=Path)
+            p.add_argument('--force', action='store_true')
+        elif name == 'branch':
             p.add_argument('dest', type=Path)
         elif name in ('review', 'extract'):
             p.add_argument('--models', type=Path, required=name == 'extract')
@@ -106,9 +111,13 @@ def main():
     elif a.cmd == 'check':
         result = check(a.root, a.number)
     else:
-        result = str(export(a.root, a.number))
+        result = str(export(a.root, a.number, a.output, a.force))
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return int(a.cmd == 'check' and bool(result['errors']))
+    if a.cmd == 'check' and result['errors']:
+        return 1
+    if a.cmd == 'check' and a.strict and result['notes']:
+        return 2
+    return 0
 
 
 if __name__ == '__main__':

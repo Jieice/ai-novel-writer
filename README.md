@@ -1,6 +1,6 @@
 # AI小说创作系统
 
-**v2.2.3** · 用 Markdown 管理长篇小说，在本地写作、审稿和导出。核心命令只需要 Python 3.10 或更高版本。
+**v2.2.4** · 用 Markdown 管理长篇小说，在本地写作、审稿和导出。核心命令只需要 Python 3.10 或更高版本。
 
 ## 从第一章开始
 
@@ -15,8 +15,9 @@ python novel-assistant/scripts/novel.py init books/示例 --genre 悬疑推理 -
 题材可选通用、玄幻修仙、都市神豪、年代乡土、悬疑推理、末日生存、女频言情、历史架空、无限流。题材决定追踪表与编辑检查清单。用任意编辑器在 `books/示例/正文卷/第1章_潮声.md` 写入正文，保存后执行下面的命令。
 
 ~~~sh
-python novel-assistant/scripts/novel.py check books/示例 1
+python novel-assistant/scripts/novel.py check books/示例 1 --strict
 python novel-assistant/scripts/novel.py export books/示例 1
+python novel-assistant/scripts/novel.py export books/示例 1 --force
 ~~~
 
 检查会报告空稿、章号错误、重复行和引号异常。旧版三个检查命令仍接受原有参数，统一输出 JSON。返回码 0 表示完成，1 表示正文错误，2 表示严格模式下有提示，3 表示输入异常。需要旧版乡土题材评分和趋势表时，可直接运行 `novel-assistant/scripts/legacy_decider.py --project books/示例 --chapter 1`。它的启发式打分只供参考。
