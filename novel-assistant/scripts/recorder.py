@@ -4,6 +4,7 @@ import re
 import subprocess
 
 import editorial
+import identity
 import memory
 import model_api
 
@@ -13,6 +14,7 @@ PROMPT = (
     '只输出一个 JSON 对象，省略空字段，不要解释。正文未提到的事实不要猜测。'
     '摘要、时间、地点为文字。日期填 YYYY-MM-DD 或四位年份，也可改填整数相隔天数，二者只能选一个。'
     '叙事可用顺叙、回忆、穿越。人物按姓名分组，属性可用身份、生日、性格、秘密、经历、出场、年龄（整数）、生死（在世、死亡、复活、不明）。'
+    '同名人物要按身份与原文核对，完整保留姓名后的括号标记。关系、收支、认知均使用完整标记，无法区分时省略。'
     '认知、状态、关系、规则、别名、伏笔是文字到文字的映射。认知键为人物/事项，值为知道或不知，严格区分当事人和旁人。'
     '关系键为甲/乙。别名映射到本名。伏笔按线索名记录埋入或已回收，期限映射到明确的截止章号（整数）。'
     '前提、知情前提、规则前提分别对应章前必需的状态、认知、规则，仅有明确依据才填。'
@@ -25,20 +27,11 @@ PROMPT = (
 )
 
 
-def unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError('模型返回了同名字段，请重新提取')
-        result[key] = value
-    return result
-
-
 def parse(text, body):
     text = text.strip()
     fenced = re.fullmatch(r'```(?:json)?\s*(.*?)\s*```', text, re.I | re.S)
     try:
-        facts = json.loads(fenced[1] if fenced else text, object_pairs_hook=unique)
+        facts = json.loads(fenced[1] if fenced else text, object_pairs_hook=identity.unique)
     except (json.JSONDecodeError, RecursionError):
         raise ValueError('模型未返回完整的 JSON 记录，请提高输出上限或换用支持提取的模型') from None
     if not isinstance(facts, dict):
@@ -94,8 +87,14 @@ def suggest(root, data, models, timeout):
         raise ValueError('请选择已配置的记录模型')
     # 只给本章直接提及的角色和资源作对照，避免把上章人物错认成本章未具名角色。
     state = memory.context(root, n)['state']
-    before = {group: {k: v for k, v in state[group].items() if k.split('/')[0] in body}
+    before = {group: {k: v for k, v in state[group].items() if identity.base(k.split('/')[0]) in body}
               for group in ('人物', '认知', '余额', '别名', '状态', '伏笔', '规则')}
+    draft_names = data.get('people', [])
+    if not isinstance(draft_names, list) or not all(isinstance(name, str) for name in draft_names):
+        raise ValueError('请检查本章人物标记')
+    marked = [name for name in draft_names if identity.base(name) != name and identity.base(name) in body]
+    if marked:
+        before['本章人物标记'] = marked
     packet = dict(模式='提取记忆', 章号=n, 指令=PROMPT, 正文=body, 章前=before)
     if isinstance(model, model_api.Profile):
         if data.get('profileRevision') != model.revision:
@@ -107,4 +106,27 @@ def suggest(root, data, models, timeout):
         except subprocess.TimeoutExpired:
             raise ValueError('提取记忆超时，请重试') from None
     check_version(root, n, data['revision'], base)
-    return dict(rows=parse(reply, body), base=base)
+    rows = parse(reply, body)
+    names = set(state['人物'])
+    names.update(draft_names)
+    groups = identity.labels(names)
+    # 模型自行发明的标记不能给已有同名人物增建档案。
+    new_names = [row['path'][1] for row in rows if row['path'][0] == '人物']
+    for plain, tagged in identity.labels(new_names).items():
+        groups.setdefault(plain, tagged)
+    safe, warnings = [], []
+    for row in rows:
+        group, *parts = row['path']
+        issue = identity.ambiguous(groups, group, parts[0], row['value']) if parts else ''
+        if issue:
+            warnings.append(issue)
+        else:
+            refs = identity.references(group, parts[0], row['value']) if parts else []
+            if group == '人物' and parts[-1] == '身份':
+                old = state['人物'].get(parts[0], {}).get('身份')
+                if old and old != row['value']:
+                    row['manual'] = True
+            if any(identity.base(name) in groups for name in refs):
+                row['manual'] = True
+            safe.append(row)
+    return dict(rows=safe, base=base, warnings=list(dict.fromkeys(warnings)))

@@ -16,6 +16,10 @@ async function api(op, fields = {}) {
   if (!result.ok) throw Error(data.error)
   return data
 }
+async function readFacts() {
+  const text = el('facts').value || '{}'
+  return (await api('parse_facts', {text})).facts
+}
 async function run(action, writing = false) {
   if (busy) return
   busy = true
@@ -271,12 +275,13 @@ async function analyze(chosen) {
   const name = el('speaker').value
   if (!name || name !== el('voice-name').value.trim()) throw Error('请先保存人物口吻')
   const {rows} = await api('voice_samples',{name})
-  put('samples',rows.length ? '可取消不合适的台词，预览时重新统计。' : '前文未找到明确台词，例如，阿禾说：“走吧。”')
+  const tagged = /（[^（）]+）$/.test(name)
+  put('samples',rows.length ? (tagged ? '以下台词可能来自同名人物，请逐条核实后勾选。' : '可取消不合适的台词，预览时重新统计。') : '前文未找到明确台词，例如，阿禾说：“走吧。”')
   for (const row of rows) {
     const label = node('label',''), box = document.createElement('input')
     box.type = 'checkbox'
     box.value = row.id
-    box.checked = !chosen || chosen.includes(row.id)
+    box.checked = chosen ? chosen.includes(row.id) : !tagged
     label.append(box, ' 第' + row.chapter + '章 · ' + row.text)
     el('samples').append(label)
   }
@@ -378,7 +383,9 @@ function saveVoice(remove) {
   const name = remove ? el('speaker').value : el('voice-name').value.trim()
   if (remove && !confirm('删除「' + name + '」的口吻？')) return
   styleAction(async () => {
-    library = await api(remove ? 'voice_delete' : 'voice_save', {...termFields(termOffset),name,role:el('voice-role').value,note:el('voice-note').value})
+    const previous = library.voices.find(v => v.name === name) || null
+    if (!remove && previous && name !== el('speaker').value) throw Error('已有同名口吻，请选择已有记录编辑，或给姓名加区分标记。')
+    library = await api(remove ? 'voice_delete' : 'voice_save', {...termFields(termOffset),name,previous,role:el('voice-role').value,note:el('voice-note').value})
     if (remove && style?.speaker === name) updateStyle({...style,speaker:''})
     showVoices(remove ? '' : name)
     put('style-info', library.notice)
@@ -636,14 +643,23 @@ el('search').onsubmit = event => {
   searchChapters()
 }
 el('more').onclick = searchChapters
+el('mode').onchange = () => { el('polish-options').hidden = el('mode').value !== '润色' }
 el('generate').onclick = () => run(async () => {
   const body = el('body').value
   const mode = el('mode').value
   const start = el('body').selectionStart
   const end = el('body').selectionEnd
   const selection = mode === '润色' ? body.slice(start, end) : ''
+  const doubts = page.findings.filter(row => row.chapter < page.number && ['同名','别名','人物'].includes(row.kind) &&
+    /同名|重名|指向多人|未标记/.test(row.message))
+  if (doubts.length && !confirm('前文有待核对的人物记录，可能影响生成。\n' +
+    doubts.map(row => '第' + row.chapter + '章 · ' + row.message).join('\n') + '\n仍按当前记忆生成吗？')) return
   const request = {op:'write', style, n:page.number, model:el('model').value, mode,
     profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:el('instruction').value}
+  if (mode === '润色') {
+    request.polish = el('polish').value
+    request.selectionStart = Array.from(body.slice(0, start)).length
+  }
   pendingWrite = null
   el('accept').disabled = true
   el('preview').value = ''
@@ -690,6 +706,23 @@ el('generate').onclick = () => run(async () => {
   if (!text.trim()) throw Error('模型没有生成内容')
   el('preview').value = text
   pendingWrite = {body, start, end, mode, text}
+  if (mode === '润色') {
+    markChanges(selection, text)
+    el('old').scrollTop = el('current').scrollTop = 0
+    put('compare-heading','润色对照')
+    put('old-label','原选段')
+    put('current-label','润色候选')
+    const compare = el('compare-panel')
+    compare.returnValue = ''
+    const action = compare.querySelector('[value=restore]')
+    action.textContent = '采纳到正文'
+    compare.onclose = () => {
+      action.textContent = '恢复此版本'
+      put('current-label','当前稿')
+      if (compare.returnValue === 'restore') el('accept').click()
+    }
+    compare.showModal()
+  }
   const repeated = mode === '润色' && (body.slice(0,start).trimEnd().endsWith(text.trim()) || body.slice(end).trimStart().startsWith(text.trim()))
   const note = repeated ? '预览与相邻正文重复，采纳会保留两份。' : '请核对人物和情节，采纳后仍需保存。'
   put('write-status', (mode === '润色' ? '采纳将替换原选段。' : '采纳将追加到章末。') + note)
@@ -735,8 +768,17 @@ document.oninput = event => {
 }
 el('new').onclick = () => openChapter((page.chapters.at(-1)?.n || 0) + 1)
 el('save').onclick = () => run(async () => {
-  const facts = JSON.parse(el('facts').value || '{}')
+  const facts = await readFacts()
   if (el('summary').value) facts.摘要 = el('summary').value
+  if (Object.keys(facts).length) {
+    const report = await api('world', {facts})
+    const warnings = report.findings.filter(item => item.chapter === page.number &&
+      ['人物','别名','关系','同名'].includes(item.kind)).map(item => item.message)
+    if (warnings.length && !confirm(warnings.join('\n') + '\n确认仍按当前记录保存吗？')) {
+      put('notice', '未保存，请在世界观中核对人物标记和关系。')
+      return
+    }
+  }
   const auto = el('auto-record').checked && page.models.length
   const model = el('model').value
   await saveDraftVersion('save', {body:el('body').value, facts})
@@ -895,7 +937,7 @@ function eraReport(era,body) {
 }
 el('check').onclick = () => run(async () => {
   const body = el('body').value
-  const result = await api('check',{body, facts:JSON.parse(el('facts').value || '{}')})
+  const result = await api('check',{body, facts:await readFacts()})
   eraReport(result.era,body)
   put('notice', [...result.errors, ...result.notes, ...(result.issues || page.issues)].join('\n') || '未发现格式问题')
 })

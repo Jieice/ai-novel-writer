@@ -12,6 +12,7 @@ from export import export, export_book
 from review import inspect_chapter, inspect_text
 import era_audit
 import continuity
+import identity
 import recorder
 import outline
 import drafts
@@ -40,6 +41,15 @@ def load_model_config(path):
                 or not Path(command[0]).is_absolute()):
             raise ValueError('模型命令需为字符串数组，首项为程序绝对路径')
     return config, timeout
+
+
+POLISH = {
+    '保持原风格': '',
+    '减少套话': '先找出空泛情绪和重复解释，直接删去，不用近义套话代替。'
+             '例如将“他心中百感交集，转身锁好门”精简成“他转身锁好门”。只保留原有具体动作与必要信息，不编造细节。',
+    '调整节奏': '减少相邻句式和开头的机械重复，按动作轻重调整长短句与停顿，保留有意的反复。',
+    '人物对白': '按说话者身份、当时所知和彼此关系调整措辞，保留有辨识度的口头习惯，避免人人同腔。'
+}
 
 
 def prepare_write(root, data, models):
@@ -73,6 +83,22 @@ def prepare_write(root, data, models):
         context['写作提示'] = '人物秘密属于作者设定。按各自认知安排言行，未标知情时不要擅自揭密。遵守规则和余额。'
     packet = dict(章号=n, 模式=mode, 任务=task, 写前记忆=context, 选段=selection,
                   正文=body, 要求=instruction)
+    if mode == '润色':
+        direction = data.get('polish', '保持原风格')
+        if direction not in POLISH:
+            raise ValueError('请选择已有的润色方向')
+        start = data.get('selectionStart', body.index(selection))
+        if type(start) is not int or start < 0 or not body.startswith(selection, start):
+            raise ValueError('选段位置已变化，请重新选择')
+        packet['选段起点'] = start
+        if POLISH[direction]:
+            instruction = POLISH[direction] + '保持人物、事实、数字、视角和剧情顺序。' + instruction
+            if direction == '减少套话':
+                phrases = [s for s in ('难以言喻', '不由自主地', '说时迟那时快', '毋庸置疑', '众所周知', '一股莫名的')
+                           if s in selection]
+                if phrases:
+                    instruction += '选段中发现以下套话，请去掉这些措辞，保留实质信息。' + '、'.join(phrases)
+            packet['要求'] = instruction
     style = slang.guidance(root, data.get('style'), selection or body[-500:], context['previous'], n)
     if style:
         packet['要求'] = (style + '\n' + instruction).strip()
@@ -136,6 +162,11 @@ def dispatch(root, data, models=None):
         return result
     if isinstance(op, str) and op.startswith('era_'):
         return era_audit.manage(root, data)
+    if op == 'parse_facts':
+        facts = json.loads(data['text'], object_pairs_hook=identity.unique)
+        if not isinstance(facts, dict):
+            raise ValueError('章节事实须为 JSON 对象')
+        return dict(facts=facts)
     if op == 'outline':
         return outline.read(root)
     if op == 'outline_save':
@@ -270,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers['Content-Length'])
             if length <= 0 or length > 8 * 1024 * 1024:
                 return self.send_error(413)
-            data = json.loads(self.rfile.read(length))
+            data = json.loads(self.rfile.read(length), object_pairs_hook=identity.unique)
             if data.get('op') in ('write', 'outline_generate', 'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
                     return self.reply(dict(error='已有模型任务正在运行'), status=409)

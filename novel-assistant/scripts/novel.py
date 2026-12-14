@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import archives
 import editorial
+import identity
 import memory
 
 from export import export, export_book
@@ -137,7 +138,7 @@ def main():
     elif a.cmd == 'sync':
         result = memory.sync(a.root)
     elif a.cmd == 'save':
-        facts = json.loads(a.facts.read_text(encoding='utf-8-sig')) if a.facts else None
+        facts = json.loads(a.facts.read_text(encoding='utf-8-sig'), object_pairs_hook=identity.unique) if a.facts else None
         result = memory.save(a.root, a.number, facts)
     elif a.cmd == 'history':
         result = memory.history(a.root, a.number)

@@ -217,6 +217,11 @@ def manage(root, data):
             name, role, note = data['name'].strip(), data.get('role'), data.get('note', '').strip()
             if not name or len(name) > 40 or len(note) > 180:
                 raise ValueError('请填写人物名，口吻说明限 180 字')
+            db.execute('BEGIN IMMEDIATE')
+            old = db.execute('SELECT role,note FROM voices WHERE book=? AND name=?', (book, name)).fetchone()
+            current = dict(name=name, role=old[0], note=old[1]) if old else None
+            if 'previous' in data and current != data['previous']:
+                raise ValueError('同名口吻已变化，请重新打开核对')
             if op == 'voice_delete':
                 db.execute('DELETE FROM voices WHERE book=? AND name=?', (book, name))
                 notice = '已删除人物口吻'

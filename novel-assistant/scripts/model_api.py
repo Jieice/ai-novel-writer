@@ -103,6 +103,8 @@ def complete(item, packet, timeout):
     else:
         instruction = ('接着正文最后一句往下写，写出下一步发生的新事件。第一句必须是新句子。只输出新增段落。'
                        if packet['模式'] == '续写' else '只改写选段，不续写，不增加情节，只返回改写后的选段。')
+        if packet['模式'] == '润色' and '选段起点' in packet:
+            instruction += f"选段从正文第{packet['选段起点'] + 1}个字符开始，结合该处上下文。"
         prompt = '\n'.join(['写前记忆（仅供参考）', json.dumps(packet['写前记忆'], ensure_ascii=False),
                             f"第{packet['章号']}章正文", packet['正文'], '选段', packet['选段'],
                             instruction, '作者要求（优先遵守指定的篇幅、格式和语气）', packet['要求']])

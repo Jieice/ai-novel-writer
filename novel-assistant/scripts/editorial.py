@@ -6,6 +6,7 @@ import subprocess
 
 from export import chapter
 import memory as m
+import identity
 from review import inspect_chapter
 
 ROLES = {
@@ -85,8 +86,9 @@ def extract(root, n, models):
         revision = m.latest_revision(db, n)
         old = db.execute('SELECT facts FROM current WHERE n=?', (n,)).fetchone()
     text = chapter(root, n).read_text(encoding='utf-8-sig')
-    result = model_call(models, '记录员', dict(指令=prompt, 正文=text, 章前=m.context(root, n)))
-    facts = json.loads(result)
+    context = m.context(root, n)
+    result = model_call(models, '记录员', dict(指令=prompt, 正文=text, 章前=context))
+    facts = json.loads(result, object_pairs_hook=identity.unique)
     m.validate(facts)
     if not facts:
         raise ValueError('未提取到事实，请检查返回值')
@@ -95,6 +97,13 @@ def extract(root, n, models):
         for key, value in json.loads(old['facts']).items():
             if key in ('日期', '相隔天数', '叙事', '人物', '规则', '规则前提', '别名'):
                 facts[key] = value
+    groups = identity.labels({**context['state']['人物'], **facts.get('人物', {})})
+    for group, values in facts.items():
+        if isinstance(values, dict):
+            for key, value in values.items():
+                issue = identity.ambiguous(groups, group, key, value)
+                if issue:
+                    raise ValueError(issue)
     return m.save(root, n, facts, expected=text, expected_revision=revision)
 
 

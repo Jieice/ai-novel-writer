@@ -11,7 +11,7 @@ const hints = {
   伏笔:['旧钥匙','埋入或已回收'], 期限:['旧钥匙','预计回收章号']
 }
 const guidance = {
-  人物档案:'同一人物只填本章变化。出场填本章动作，秘密不会自动变成其他人的认知。',
+  人物档案:'同名时分别填写固定标记，如医生、船长。关系、认知和收支沿用完整名称，如李明（医生）/阿宁。人物秘密不会自动变成其他人的认知。',
   人物认知:'认知记录本章获知的内容。知情前提要求本章开始前就已知情，姓名和事项用 / 分隔。',
   时间线:'日期与相隔天数二选一。回忆后接原主线，穿越会重设主线。模糊时间请填时间描述。',
   资产:'每项填本章净变化，首次填期初数量。收入用正数，支出用负数，统一单位。',
@@ -40,7 +40,8 @@ function addEntry(section, key='', value='') {
   const group = section.dataset.group, row = node('div','')
   row.className = 'world-row'
   if (group === '人物') {
-    row.append(input('姓名',key),input('生日',value.生日,'1990-06-02 或 1990'),input('年龄',value.年龄,'手填周岁'),
+    const tagged = key.match(/^(.+)（([^（）]+)）$/)
+    row.append(input('姓名',tagged ? tagged[1] : key), input('区分标记',tagged?.[2],'同名时填写，如医生'),input('生日',value.生日,'1990-06-02 或 1990'),input('年龄',value.年龄,'手填周岁'),
       input('生死',value.生死,'',['','在世','死亡','复活','不明']))
     for (const label of ['身份','性格','秘密','经历','出场']) row.append(input(label,value[label]))
   } else {
@@ -79,8 +80,8 @@ function buildEditor(facts) {
     }
   }
 }
-function readWorld() {
-  const facts = JSON.parse(el('facts').value || '{}')
+async function readWorld() {
+  const facts = await readFacts()
   function read(field) {
     return field.value === field.initial && typeof field.original === 'string' ? field.original : field.value.trim()
   }
@@ -97,10 +98,16 @@ function readWorld() {
     const group = section.dataset.group, values = Object.create(null)
     for (const row of section.querySelectorAll('.world-row')) {
       const [name,...fields] = row.querySelectorAll('[data-key]')
-      const key = read(name), filled = fields.filter(read)
+      let key = read(name)
+      if (group === '人物') {
+        const tag = read(fields.shift())
+        if (tag && (!key || /[（）/]/.test(tag) || /（[^（）]+）$/.test(key))) throw Error('请填写姓名，标记只填一次，不含括号或斜杠')
+        if (tag) key += '（' + tag + '）'
+      }
+      const filled = fields.filter(read)
       if (!key && !filled.length) continue
       if (!key || !filled.length) throw Error('请补全' + group + '的名称和内容')
-      if (key in values) throw Error(group + '有重名记录，请合并「' + key + '」')
+      if (key in values) throw Error(group + '有重名记录「' + key + '」，请分别加标记或合并同一条记录。')
       const pairs = filled.map(f => [f.dataset.key, ['收支','年龄','期限'].includes(f.dataset.key) ? integer(read(f)) : read(f)])
       values[key] = group === '人物' ? Object.fromEntries(pairs) : pairs[0][1]
     }
@@ -170,7 +177,7 @@ async function previewWorld(facts) {
   put('world-info',snapshot.issues.join('\n') || '预览无冲突。应用后还需保存版本。')
 }
 el('open-world').onclick = () => run(async () => {
-  const facts = JSON.parse(el('facts').value || '{}')
+  const facts = await readFacts()
   if (!facts || Array.isArray(facts) || typeof facts !== 'object') throw Error('章节事实须为 JSON 对象')
   await previewWorld(facts)
   buildEditor(facts)
@@ -185,7 +192,7 @@ el('world-filter').oninput = showWorld
 function updateWorld(apply) {
   run(async () => {
     try {
-      const facts = readWorld()
+      const facts = await readWorld()
       await previewWorld(facts)
       showWorld()
       if (!apply) return

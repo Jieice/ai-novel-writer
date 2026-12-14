@@ -12,6 +12,7 @@
 <section id="writer" hidden><h2>AI 生成预览</h2><div class="writer-controls">
 <label>模型<select id="model" aria-label="模型"></select></label>
 <label>方式<select id="mode" aria-label="生成方式"><option>续写</option><option>润色</option></select></label>
+<label id="polish-options" hidden>润色方向<select id="polish"><option>保持原风格</option><option>减少套话</option><option>调整节奏</option><option>人物对白</option></select></label>
 <label class="instruction">写作要求<input id="instruction" aria-label="写作要求" placeholder="可选，例如保持克制、少用形容词"></label>
 <button id="generate" disabled>生成预览</button><button id="accept" disabled>采纳到正文</button></div>
 <label class="scope"><input id="auto-record" type="checkbox"> 本章保存后用所选模型提取一次记忆，待我确认</label>
@@ -31,7 +32,7 @@
 <h2 id="compare-heading">版本对照</h2>
 <div class="compare">
 <section class="past"><strong id="old-label">旧稿</strong><pre id="old"></pre></section>
-<section class="present"><strong>当前稿</strong><pre id="current"></pre></section>
+<section class="present"><strong id="current-label">当前稿</strong><pre id="current"></pre></section>
 </div>
 <form method="dialog"><button>关闭</button><button value="restore" class="primary">恢复此版本</button></form></dialog>
 <dialog id="relation-panel" aria-labelledby="relation-title">
@@ -81,7 +82,7 @@
 <div class="style-head"><h2 id="record-title">提取记忆</h2><span id="record-chapter"></span><button id="record-close">关闭</button></div>
 <div class="pack-controls"><label>记录模型 <select id="record-model"></select></label><button id="record-start">开始提取</button></div>
 <p id="record-destination"></p><p>只提取本章变化。请核对原文和收支单位，勾选后可修改建议值。数量、金额等数字请逐条勾选。同名记录将替换，未勾选的原记录保留。</p>
-<div id="record-list"></div><div class="world-footer"><div id="record-info" role="status"></div>
+<p id="record-warnings" role="status"></p><div id="record-list"></div><div class="world-footer"><div id="record-info" role="status"></div>
 <div class="voice-row"><button id="record-new">勾选有摘录的新增文本</button><button id="record-clear">清空选择</button><button id="record-verify">核对冲突</button><button id="record-save" class="primary">确认并保存本章</button></div></div>
 </dialog>
 <dialog id="world-panel" aria-labelledby="world-title">
@@ -119,7 +120,7 @@
 <div class="style-grid">
 <section><h2>人物口吻</h2>
 <label>本书人物<select id="speaker"></select></label>
-<label>人物名<input id="voice-name" maxlength="40" placeholder="例如，阿禾"></label>
+<label>人物名<input id="voice-name" maxlength="40" placeholder="例如，李明（船长）"></label>
 <label>说话习惯<select id="voice-role"></select></label>
 <label>补充说明<input id="voice-note" maxlength="180" placeholder="例如，紧张时爱反问"></label>
 <div class="voice-row"><button id="voice-delete">删除</button><button id="voice-save">保存人物口吻</button></div>

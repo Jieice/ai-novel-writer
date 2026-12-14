@@ -60,6 +60,8 @@
   }
   function short(text) {
     const chars = Array.from(text)
+    const tag = text.match(/^(.+)（([^（）]+)）$/)
+    if (tag && chars.length > 5) return tag[1].slice(0, 2) + '·' + tag[2].slice(0, 3)
     return chars.length > 5 ? chars.slice(0, 4).join('') + '…' : text
   }
   function renderMap() {

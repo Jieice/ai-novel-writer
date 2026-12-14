@@ -3,12 +3,13 @@ from collections import Counter
 import re
 
 import memory
+import identity
 
 
 def samples(root, n, name):
     if not isinstance(name, str) or not name.strip() or len(name) > 40:
         raise ValueError('请先填写人物名')
-    speaker = re.escape(name.strip())
+    speaker = re.escape(identity.base(name.strip()))
     verb = r'(?:轻声|小声|低声|大声|笑着|冷冷地|笑|反|追|回)?(?:说道|问道|答道|喊道|回答|说|问|答|喊|道)'
     quote = r'[“「"]([^“”「」"\r\n]+)[”」"]'
     pattern = re.compile(r'(?:^|[。！？!?；\n])\s*' + speaker + verb + r'\s*[：:]\s*' + quote)

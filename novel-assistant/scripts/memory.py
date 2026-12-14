@@ -10,6 +10,7 @@ import tempfile
 from uuid import uuid4
 
 import world
+import identity
 from export import chapter
 from review import inspect_text
 
@@ -174,6 +175,7 @@ def replay(rows, *, writing=None):
     findings, sources, timeline = [], {}, []
     clock = world.Clock()
     origins = {}
+    blocked, groups = set(), {}
 
     def warn(n, kind, message, conflict=False):
         findings.append(dict(chapter=n, kind=kind, message=message, conflict=conflict))
@@ -181,6 +183,7 @@ def replay(rows, *, writing=None):
     for row in rows:
         n, facts = row['n'], json.loads(row['facts'])
         clock.step(n, facts, warn)
+        identity.review(n, facts, state, origins, sources, blocked, groups, warn)
         world.update_people(n, facts, state['人物'], origins, clock.current, warn)
         for need, group in [('前提', '状态'), ('知情前提', '认知'), ('规则前提', '规则')]:
             for key, value in facts.get(need, {}).items():
@@ -189,7 +192,7 @@ def replay(rows, *, writing=None):
                     src = sources.get((group, key))
                     evidence = f'第{src}章记录为{old}' if src else '此前无记录'
                     warn(n, group, f'需要{key}为{value}，{evidence}', old is not None)
-        for group in ('状态', '关系', '别名', '伏笔', '认知', '期限', '规则'):
+        for group in ('状态', '关系', '伏笔', '认知', '期限', '规则'):
             for key, value in facts.get(group, {}).items():
                 state[group][key] = value
                 sources[group, key] = n
@@ -374,9 +377,11 @@ def search(root, query, before=None, offset=0):
         raise ValueError('截止章号无效')
     until = before - 1 if before is not None else 2**63-1
     with database(root) as db:
-        aliases = {}
+        aliases, blocked, people = {}, set(), set()
         for row in db.execute('SELECT facts FROM current WHERE n<=? ORDER BY n', (until,)):
-            aliases.update(json.loads(row['facts']).get('别名', {}))
+            facts = json.loads(row['facts'])
+            people.update(facts.get('人物', {}))
+            identity.alias_update(aliases, blocked, people, facts.get('别名', {}))
         hits = list(islice(find_hits(db, query, aliases, until), offset, offset + 21))
     return dict(hits=hits[:20], next_offset=offset + 20 if len(hits) > 20 else None)
 
@@ -386,6 +391,10 @@ def context(root, n, query=''):
         report = replay(db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,)), writing=n)
         previous = db.execute('SELECT body FROM current WHERE n=?', (n-1,)).fetchone()
         hits = list(find_hits(db, query, report['state']['别名'], n-1, per_term=5))
+    groups = identity.labels(report['state']['人物'])
+    if groups:
+        report['同名人物'] = groups
+        report['区分提示'] = '括号内是档案标记，正文用原名。分别核对人物身份、关系、认知、口吻和物品，不能确定时不要猜测。'
     report['timeline'] = report['timeline'][-3:]
     report['dates'] = report['dates'][-3:]
     report.pop('findings')
