@@ -59,7 +59,10 @@ def review(root, n, full=False, models=None, query=''):
         era['hits'] = [dict(line=r['line'], year=r['year'], text=text[r['start']:r['end']]) for r in era['hits']]
     if report['errors']:
         raise ValueError('，'.join(report['errors']))
-    packet = dict(章号=n, 正文=text, 写前记忆=m.context(root, n, query),
+    with m.database(root) as db:
+        row = db.execute('SELECT facts FROM current WHERE n=?', (n,)).fetchone()
+    label = json.loads(row['facts']).get('故事线', '主线') if row else '主线'
+    packet = dict(章号=n, 正文=text, 写前记忆=m.context(root, n, query, storyline=label),
                   格式检查=report, 本章文风=style(text), 前文趋势=stats(root, n-1)['趋势'][-5:])
     settings = root / '项目文件/作品.json'
     if settings.is_file():
@@ -86,18 +89,22 @@ def extract(root, n, models):
         revision = m.latest_revision(db, n)
         old = db.execute('SELECT facts FROM current WHERE n=?', (n,)).fetchone()
     text = chapter(root, n).read_text(encoding='utf-8-sig')
-    context = m.context(root, n)
+    saved = json.loads(old['facts']) if old else {}
+    context = m.context(root, n, storyline=saved.get('故事线', '主线'))
     result = model_call(models, '记录员', dict(指令=prompt, 正文=text, 章前=context))
     facts = json.loads(result, object_pairs_hook=identity.unique)
     m.validate(facts)
     if not facts:
         raise ValueError('未提取到事实，请检查返回值')
     # 记录员只提取旧格式字段，保留作者在工作台登记的设定。
-    saved = json.loads(old['facts']) if old else {}
     if old:
         for key, value in saved.items():
-            if key in ('日期', '相隔天数', '叙事', '人物', '规则', '规则前提', '别名'):
+            if key in ('日期', '相隔天数', '故事线', '时刻', '季节', '叙事', '人物', '规则', '规则前提', '别名'):
                 facts[key] = value
+            elif key in ('状态', '前提'):
+                for name, item in value.items():
+                    if '/能力/' in name:
+                        facts.setdefault(key, {})[name] = item
             elif key in ('伏笔', '期限', '收支'):
                 for name, item in value.items():
                     if identity.base(name) != name:

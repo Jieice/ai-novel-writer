@@ -66,9 +66,14 @@
   }
   function renderMap() {
     const current = new Map(), people = new Map(), changes = [], kinds = new Set()
+    const line = page.timeline.find(row => row.chapter === Number(cut.value))?.故事线?.trim() || '主线'
+    const life = new Map()
     for (const row of page.timeline) {
       if (row.chapter > Number(cut.value)) break
+      const active = (row.故事线?.trim() || '主线') === line && row.叙事 !== '回忆'
+      if (active && row.叙事 === '穿越') life.clear()
       for (const [name, data] of Object.entries(row.人物 || {})) {
+        if (active && data.生死) life.set(name,data.生死)
         people.set(name, {...people.get(name), ...data})
       }
       for (const [pair, value] of Object.entries(row.关系 || {})) {
@@ -93,7 +98,7 @@
     if (person.value) names.add(person.value)
     draw(names, edges)
     const data = people.get(person.value)
-    profile.textContent = data ? [person.value, data.身份, data.生死, data.性格].filter(Boolean).join(' · ') :
+    profile.textContent = data ? [person.value, data.身份, life.get(person.value), data.性格].filter(Boolean).join(' · ') :
       names.size + ' 位人物 · ' + edges.length + ' 条关系 · 点选人物查看直接关系，再点一次返回全图'
     log.replaceChildren()
     const pairs = new Set(edges.map(e => JSON.stringify([e.a,e.b])))

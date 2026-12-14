@@ -152,27 +152,35 @@ def cast(timeline, warn=None):
     return sorted(people.keys() - blocked - groups.keys()), resolved
 
 
-def perspectives(timeline, warn=None):
+def perspectives(timeline, warn=None, *, storyline='主线'):
     names, aliases = cast(timeline, warn)
-    known = {name: {} for name in names}
+    registered = set(names)
+    lines = {}
     for row in timeline:
+        if row.get('叙事') == '回忆':
+            continue
+        label = row.get('故事线', '主线').strip()
+        if row.get('叙事') == '穿越':
+            lines[label] = {}
+        known = lines.setdefault(label, {})
         n = row['chapter']
         updates = {}
         for key, value in row.get('认知', {}).items():
             name, _, topic = key.partition('/')
             name = aliases.get(name.strip(), name.strip())
             topic = topic.strip()
-            if name in known and topic:
+            if name in registered and topic:
                 updates.setdefault((name, topic), set()).add(value.strip() in ('知道', '已知', '知情'))
         for (name, topic), states in updates.items():
             if states == {True}:
-                known[name][topic] = n
+                known.setdefault(name, {})[topic] = n
             else:
-                known[name].pop(topic, None)
+                known.get(name, {}).pop(topic, None)
                 if warn and len(states) > 1:
                     warn(n, '认知', f'「{name}/{topic}」同章认知冲突，已从人物视角排除，请核对本名和别名。', True)
-    return aliases, {name: [dict(topic=topic, chapter=n) for topic, n in items.items()]
-                     for name, items in known.items()}
+    known = lines.get(storyline, {})
+    return aliases, {name: [dict(topic=topic, chapter=n) for topic, n in known.get(name, {}).items()]
+                     for name in names}
 
 
 def review(n, facts, state, origins, sources, groups, warn):

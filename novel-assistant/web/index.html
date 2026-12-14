@@ -29,6 +29,7 @@
 <div id="results" aria-live="polite"></div><button id="more" hidden>加载更多</button>
 <h2>章节笔记</h2><label for="summary">本章摘要</label><textarea id="summary" rows="3" placeholder="记下人物和情节的变化"></textarea>
 <details><summary>编辑事实记录</summary><p>填写 JSON，摘要单独编辑。别名示例 {"别名":{"吴伯":"老吴"}}。</p><textarea id="facts" aria-label="事实记录" rows="8"></textarea></details>
+<h2>故事进度</h2><button id="open-chronology">查看故事时间轴</button>
 <h2>人物关系</h2><button id="open-relations">查看关系图</button><div id="graph"></div><h2>伏笔时间线</h2><div id="timeline"></div>
 <h2>历史版本</h2><div id="versions"></div></aside></main>
 <dialog id="compare-panel" aria-labelledby="compare-heading">
@@ -38,6 +39,13 @@
 <section class="present"><strong id="current-label">当前稿</strong><pre id="current"></pre></section>
 </div>
 <form method="dialog"><button>关闭</button><button value="restore" class="primary">恢复此版本</button></form></dialog>
+<dialog id="chronology" aria-labelledby="chrono-heading">
+<div class="style-head"><h2 id="chrono-heading">故事时间轴</h2><button id="chrono-close">关闭</button></div>
+<p id="chrono-scope"></p><div class="pack-controls">
+<label>故事线 <select id="chrono-line"></select></label><label>人物 <select id="chrono-person"></select></label>
+<label>排序 <select id="chrono-sort"><option value="chapter">章节顺序</option><option value="date">故事日期</option></select></label>
+<label><input type="checkbox" id="chrono-flag"> 只看疑点</label></div>
+<div id="chrono-stats" role="status"></div><div id="chrono-list"></div></dialog>
 <dialog id="relation-panel" aria-labelledby="relation-title">
 <div class="style-head"><h2 id="relation-title">人物关系图</h2><span>仅显示已保存的记录</span><button id="relation-close">关闭</button></div>
 <div class="pack-controls">
@@ -91,7 +99,7 @@
 <dialog id="world-panel" aria-labelledby="world-title">
 <div class="style-head"><h2 id="world-title">世界观</h2><span id="world-chapter"></span><button id="world-close">取消</button></div>
 <div id="world-tabs" class="pack-controls"></div>
-<div class="world-grid"><section><h2>本章变化</h2><div id="world-editor"></div><datalist id="world-names"></datalist><datalist id="clue-states"><option value="埋入"><option value="已回收"></datalist><datalist id="awareness"><option value="知道"><option value="不知"><option value="怀疑"></datalist></section>
+<div class="world-grid"><section><h2>本章变化</h2><div id="world-editor"></div><datalist id="plot-lines"></datalist><datalist id="world-names"></datalist><datalist id="clue-states"><option value="埋入"><option value="已回收"></datalist><datalist id="awareness"><option value="知道"><option value="不知"><option value="怀疑"></datalist></section>
 <section><h2>截至本章的预览</h2><select id="world-person" aria-label="按人物查看认知" hidden></select><input type="search" id="world-filter" aria-label="筛选设定" placeholder="筛选人物、物品或事件"><div id="world-view"></div></section></div>
 <div class="world-footer"><div id="world-info" role="status"></div><div class="voice-row"><button id="world-preview">更新预览</button><button id="world-apply" class="primary">应用到草稿</button></div></div>
 </dialog>

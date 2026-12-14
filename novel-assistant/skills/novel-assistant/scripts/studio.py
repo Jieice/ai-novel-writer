@@ -71,6 +71,10 @@ def prepare_write(root, data, models):
         raise ValueError('请先在正文中选中要润色的文字')
     if mode == '续写' and selection:
         raise ValueError('续写模式不接受选段')
+    storyline = data.get('storyline', '主线')
+    if not isinstance(storyline, str):
+        raise ValueError('故事线请填文字')
+    storyline = storyline.strip() or '主线'
     with m.database(root) as db:
         if not db.execute('SELECT 1 FROM current WHERE n=?', (n,)).fetchone():
             latest = db.execute('SELECT coalesce(max(n),0) FROM current').fetchone()[0]
@@ -83,14 +87,15 @@ def prepare_write(root, data, models):
             if 'perspectiveRevision' in data and data['perspectiveRevision'] != m.latest_revision(db, n-1):
                 raise ValueError('前文已更新，请重新加载本章并核对人物认知')
             rows = db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,))
-            _, views = identity.perspectives([dict(chapter=r['n'], **json.loads(r['facts'])) for r in rows])
+            timeline = [dict(chapter=r['n'], **json.loads(r['facts'])) for r in rows]
+            _, views = identity.perspectives(timeline, storyline=storyline)
             if name not in views:
                 raise ValueError('请选择前文已有、称呼明确的人物档案')
             # 只从已知事项构造写前记忆，摘要和冲突提示也可能透露秘密。
             context = dict(人物视角=name, 已知事项=[r['topic'] for r in views[name]],
                            写作提示='只写视角人物可感知的内容，不读他人内心，不猜测未揭晓的秘密。括号内的档案标记不写入正文。')
     if not name:
-        context = m.context(root, n)
+        context = m.context(root, n, storyline=storyline)
         if context['state']['人物'] or context['state']['认知'] or context['state']['规则']:
             context['写作提示'] = '人物秘密属于作者设定。按各自认知安排言行，未标知情时不要擅自揭密。遵守规则和余额。'
     task = ('仅润色选段，保持原意、人物视角与情节事实，只输出润色后的文字。'
@@ -154,10 +159,11 @@ def load(root, n):
         row = db.execute('SELECT * FROM current WHERE n=?', (n,)).fetchone()
         if not row and n != latest + 1:
             raise ValueError('请重新载入目录')
-        report = m.replay(db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n,)), writing=n)
+        report = m.replay(db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n,)), writing=n,
+                          storyline=None if row else '主线')
         report['perspectiveRevision'] = m.latest_revision(db, n-1)
         if row:
-            _, report['perspectives'] = identity.perspectives(report['timeline'][:-1])
+            _, report['perspectives'] = identity.perspectives(report['timeline'][:-1], storyline=report['storyline'])
     with lexicon.storage() as db:
         year = lexicon.story(db, str(root.resolve()), n)['year']
     return dict(year=year, title=root.name, volumes=volumes, chapters=chapters, number=n, history=m.history(root, n),
@@ -179,6 +185,15 @@ def dispatch(root, data, models=None):
         return result
     if isinstance(op, str) and op.startswith('era_'):
         return era_audit.manage(root, data)
+    if op == 'viewpoints':
+        label = data['storyline']
+        if not isinstance(label, str):
+            raise ValueError('故事线请填文字')
+        with m.database(root) as db:
+            rows = db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,))
+            timeline = [dict(chapter=r['n'], **json.loads(r['facts'])) for r in rows]
+            _, views = identity.perspectives(timeline, storyline=label.strip() or '主线')
+            return dict(perspectives=views, perspectiveRevision=m.latest_revision(db, n-1))
     if op == 'parse_facts':
         facts = json.loads(data['text'], object_pairs_hook=identity.unique)
         if not isinstance(facts, dict):
@@ -219,7 +234,7 @@ def dispatch(root, data, models=None):
     if op in ('year_save', 'period_save', 'slang', 'slang_refresh', 'voice_save', 'voice_delete'):
         return slang.manage(root, data)
     if op == 'style_preview':
-        previous = '' if data.get('perspective') else m.context(root, n)['previous']
+        previous = '' if data.get('perspective') else m.context(root, n, storyline=data.get('storyline', '主线'))['previous']
         return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], previous, n))
     if op == 'search':
         before = None if data.get('whole') is True else n

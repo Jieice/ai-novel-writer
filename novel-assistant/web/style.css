@@ -189,6 +189,16 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 @media(max-width:680px){.plan-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.plan-edit{display:block}.plan-edit textarea{height:24vh}#outline-panel{padding:14px}nav{max-height:360px}}
 
 #open-relations{width:100%;color:var(--sea);margin-bottom:10px}
+#chronology{width:min(800px,95vw);max-height:92dvh;overflow-wrap:anywhere}
+#chronology select{max-width:100%;color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:6px;font:inherit;padding:6px}
+#chronology label{min-width:0}#chrono-stats{color:var(--muted);font-size:13px}
+#chrono-list{max-height:59dvh;overflow:auto;padding:6px 12px 6px 0}
+.moment{display:grid;position:relative;text-align:left;gap:4px;width:calc(100% - 28px);margin:12px 0 12px 28px;background:var(--card);overflow-wrap:anywhere;--dot:var(--sea)}
+.moment::before{content:"";position:absolute;left:-19px;top:-13px;bottom:-13px;border-left:2px solid var(--edge)}
+.moment::after{content:"";position:absolute;left:-24px;top:17px;width:12px;height:12px;background:var(--dot);border-radius:50%}
+.moment[data-mode="回忆"]{--dot:#9974bd}.moment[data-mode="穿越"]{--dot:#cc8436}
+.moment[aria-current]{border-color:var(--sea)}.moment strong{color:var(--sea)}.moment span{font-size:13px;color:var(--muted)}.moment em{font-style:normal;color:var(--warn)}
+@media(max-width:600px){#chronology{padding:14px}#chrono-list{max-height:50dvh}}
 #relation-panel{width:min(820px,95vw);max-height:94dvh;overflow-wrap:anywhere}
 #relation-panel .pack-controls{gap:12px}#relation-panel label{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}
 #relation-panel select{min-width:0;max-width:13em;font:inherit;background:var(--paper);color:var(--ink);padding:6px;border-radius:6px;border:1px solid var(--edge)}

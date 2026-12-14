@@ -149,6 +149,12 @@ def validate(facts):
             if '相隔天数' in facts:
                 raise ValueError('日期与相隔天数请只填一项')
             continue
+        if k == '故事线' and isinstance(v, str) and v.strip():
+            continue
+        if k == '时刻' and world.valid_time(v):
+            continue
+        if k == '季节' and v in ('春', '夏', '秋', '冬'):
+            continue
         if k == '相隔天数' and type(v) is int:
             continue
         if k == '叙事' and v in ('顺叙', '回忆', '穿越'):
@@ -170,7 +176,7 @@ def validate(facts):
         raise ValueError(f'无法识别的字段或值类型 {k}')
 
 
-def replay(rows, *, writing=None):
+def replay(rows, *, writing=None, storyline=None):
     state = {k: {} for k in ('状态', '关系', '别名', '伏笔', '认知', '余额', '期限', '人物', '规则')}
     findings, sources, timeline = [], {}, []
     clock = world.Clock()
@@ -182,20 +188,33 @@ def replay(rows, *, writing=None):
 
     for row in rows:
         n, facts = row['n'], json.loads(row['facts'])
-        clock.step(n, facts, warn)
+        line = clock.step(n, facts, warn, review=True)
         identity.review(n, facts, state, origins, sources, groups, warn)
         identity.review_entities(n, facts, entity_index, warn)
-        world.update_people(n, facts, state['人物'], origins, clock.current, warn)
+        world.update_people(n, facts, state['人物'], origins, clock.current, warn, line)
         for need, group in [('前提', '状态'), ('知情前提', '认知'), ('规则前提', '规则')]:
             for key, value in facts.get(need, {}).items():
-                old = state[group].get(key)
-                if old != value:
+                if need == '前提' and world.ability(key):
+                    continue
+                if group == '认知':
+                    if facts.get('叙事') == '回忆':
+                        continue
+                    old, src = line.knowledge.get(key, (None, None))
+                else:
+                    old = state[group].get(key)
                     src = sources.get((group, key))
+                if old != value:
                     evidence = f'第{src}章记录为{old}' if src else '此前无记录'
                     kind, _ = identity.entity(need, key)
                     warn(n, kind or group, f'需要{key}为{value}，{evidence}', old is not None)
         for group in ('状态', '关系', '伏笔', '认知', '期限', '规则'):
             for key, value in facts.get(group, {}).items():
+                if group == '状态' and world.ability(key):
+                    continue
+                if group == '认知':
+                    if facts.get('叙事') != '回忆':
+                        line.knowledge[key] = value, n
+                    continue
                 state[group][key] = value
                 sources[group, key] = n
         for key, delta in facts.get('收支', {}).items():
@@ -204,7 +223,14 @@ def replay(rows, *, writing=None):
             if balance < 0:
                 warn(n, '收支', f'{key} 余额为 {balance}，请核对期初余额与收支')
         timeline.append(dict(chapter=n, **facts))
-    state['别名'], perspectives = identity.perspectives(timeline, warn)
+    active = storyline or clock.label
+    line = clock.lines.get(active, world.StoryLine())
+    for name, fields in line.profiles.items():
+        state['人物'][name].update(fields)
+        origins[name].update(line.origins[name])
+    state['状态'].update({key: v for key, (v, _) in line.abilities.items()})
+    state['认知'] = {key: v for key, (v, _) in line.knowledge.items()}
+    state['别名'], perspectives = identity.perspectives(timeline, warn, storyline=active)
     reminders = []
     for key, due in sorted(state['期限'].items(), key=lambda item: item[1]):
         if state['伏笔'].get(key) == '已回收':
@@ -214,10 +240,11 @@ def replay(rows, *, writing=None):
                                   status='本章到期' if due == writing else '已逾期'))
         if due <= timeline[-1]['chapter']:
             warn(sources['期限', key], '伏笔', f'{key} 预计第{due}章回收，请核对')
-    ages = {name: world.age(profile.get('生日'), clock.current) for name, profile in state['人物'].items()}
+    current = line.date if storyline else clock.current
+    ages = {name: world.age(profile.get('生日'), current) for name, profile in state['人物'].items()}
     issues = [f'第{item["chapter"]}章 · {item["message"]}' for item in findings]
     return dict(state=state, perspectives=perspectives, issues=issues, timeline=timeline, reminders=reminders, findings=findings,
-                dates=clock.events, date=clock.current, mainDate=clock.main, origins=origins,
+                dates=clock.events, date=current, mainDate=clock.main, origins=origins, storyline=active,
                 ages={k: v for k, v in ages.items() if v is not None and v >= 0})
 
 
@@ -386,10 +413,17 @@ def search(root, query, before=None, offset=0):
     return dict(hits=hits[:20], next_offset=offset + 20 if len(hits) > 20 else None)
 
 
-def context(root, n, query=''):
+def context(root, n, query='', *, storyline='主线'):
     with database(root) as db:
-        report = replay(db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,)), writing=n)
-        previous = db.execute('SELECT body FROM current WHERE n=?', (n-1,)).fetchone()
+        if not isinstance(storyline, str):
+            raise ValueError('故事线请填文字')
+        storyline = storyline.strip() or '主线'
+        report = replay(db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,)),
+                        writing=n, storyline=storyline)
+        chapters = [row for row in report['timeline'] if row.get('故事线', '主线').strip() == storyline]
+        start = next((i for i in range(len(chapters)-1, -1, -1) if chapters[i].get('叙事') == '穿越'), 0)
+        chapters = chapters[start:]
+        previous = db.execute('SELECT body FROM current WHERE n=?', (chapters[-1]['chapter'],)).fetchone() if chapters else None
         hits = list(find_hits(db, query, report['state']['别名'], n-1, per_term=5))
     groups = identity.labels(report['state']['人物'])
     if groups:
@@ -399,12 +433,13 @@ def context(root, n, query=''):
     if tracked:
         report['同名设定'] = tracked
         report['设定提示'] = '同类同名设定按括号内标记分别追踪，正文使用原名。按章前持有人和最新状态写作，不能确定时不要合并、转移或回收。'
-    report['timeline'] = report['timeline'][-3:]
-    report['dates'] = report['dates'][-3:]
+    if n > 1 and (not report['timeline'] or report['timeline'][-1]['chapter'] != n-1):
+        report['issues'].append(f'第{n-1}章未入库，请检查进度')
+    report['timeline'] = chapters[-3:]
+    report['dates'] = [event for event in report['dates'] if event['line'] == storyline
+                       and chapters and event['chapter'] >= chapters[0]['chapter']][-3:]
     report.pop('findings')
     report.pop('perspectives')
     report['previous'] = previous['body'][-500:] if previous else ''
-    if n > 1 and not previous:
-        report['issues'].append(f'第{n-1}章未入库，请检查进度')
     report['hits'] = hits
     return report

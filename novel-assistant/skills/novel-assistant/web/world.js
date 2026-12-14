@@ -16,9 +16,9 @@ const hints = {
 const guidance = {
   人物档案:'同名时分别填写固定标记，如医生、船长。关系、认知和收支沿用完整名称，如李明（医生）/阿宁。人物秘密不会自动变成其他人的认知。',
   人物认知:'用「姓名/事项」登记本章变化。只有知道、已知、知情会带入下一章的人物视角。不知或怀疑会撤下该事项。知情前提按章前原名和原值核对。',
-  时间线:'日期与相隔天数二选一。回忆后接原主线，穿越会重设主线。模糊时间请填时间描述。',
+  时间线:'故事线留空为主线。日期与相隔天数二选一。回忆不推进日期，穿越会重设当前线的时间和人物动态。',
   资产:'每项填本章净变化，首次填期初数量。收入用正数，支出用负数，统一单位。',
-  世界规则:'规则和状态记录本章的新设定。两类前提分别核对章前的同名规则和状态，值要完全一致。',
+  世界规则:'用「阿禾/能力/读心」登记能力。获得时在状态填已掌握，失去时填已失去。使用时在前提填已掌握，按本线章前状态核对。',
   物品:'每件物品用固定标记区分。本章变化填持有人或状态，转手时沿用原标记。数量增减另记在资产。',
   势力:'用地域或源流区分同名势力。本章变化可填掌门、阵营或存续状态。',
   地点:'用地区等固定标记区分同名地点。改名、易主或重建时保留档案名，在本章变化中写明。',
@@ -39,6 +39,7 @@ function input(label, value, hint='', choices=null) {
   field.placeholder = hint
   field.dataset.key = label
   if (label === '姓名') field.setAttribute('list','world-names')
+  if (label === '故事线') field.setAttribute('list','plot-lines')
   if (label === '认知') field.setAttribute('list','awareness')
   box.append(field)
   return box
@@ -50,6 +51,7 @@ function addEntry(section, key='', value='') {
     const tagged = key.match(/^(.+)（([^（）]+)）$/)
     row.append(input('姓名',tagged ? tagged[1] : key), input('区分标记',tagged?.[2],'同名时填写，如医生'),input('生日',value.生日,'1990-06-02 或 1990'),input('年龄',value.年龄,'手填周岁'),
       input('生死',value.生死,'',['','在世','死亡','复活','不明']))
+    row.append(input('所在地',value.所在地,'本章人物所在地点'),input('最短路程小时',value.最短路程小时,'从上次所在地出发，整小时'))
     for (const label of ['身份','性格','秘密','经历','出场']) row.append(input(label,value[label]))
   } else {
     const [name, example] = hints[group]
@@ -119,8 +121,11 @@ function buildEditor(facts) {
     }
     if (tab === '时间线') {
       pane.className = 'calendar'
-      pane.append(input('日期',facts.日期,'2008-06-01 或 2008'),input('相隔天数',facts.相隔天数,'距上次主线日期'),
-        input('叙事',facts.叙事,'',['','顺叙','回忆','穿越']),input('时间',facts.时间,'时间描述，如次日黄昏'),input('地点',facts.地点))
+      pane.append(input('故事线',facts.故事线,'主线或支线名，如海上'),input('叙事',facts.叙事,'',['','顺叙','回忆','穿越']),
+        input('日期',facts.日期,'2008-06-01 或 2008'),input('相隔天数',facts.相隔天数,'距本线前一次日期'),
+        input('时刻',facts.时刻,'24 小时制，如 09:30'),input('季节',facts.季节,'',['','春','夏','秋','冬']),
+        input('时间',facts.时间,'时间描述，如次日黄昏'),input('地点',facts.地点),
+        node('p','人物行程在「人物档案」登记。能力获得与使用在「世界规则」核对。'))
       continue
     }
     for (const key of keys) {
@@ -166,7 +171,7 @@ async function readWorld() {
       if (!key && !filled.length) continue
       if (!key || !filled.length) throw Error('请补全' + group + '的名称和内容')
       if (key in values) throw Error(group + '有重名记录「' + key + '」，请分别加标记或合并同一条记录。')
-      const pairs = filled.map(f => [f.dataset.key, ['收支','年龄','期限'].includes(f.dataset.key) ? integer(read(f)) : read(f)])
+      const pairs = filled.map(f => [f.dataset.key, ['收支','年龄','期限','最短路程小时'].includes(f.dataset.key) ? integer(read(f)) : read(f)])
       values[key] = group === '人物' ? Object.fromEntries(pairs) : pairs[0][1]
     }
     if (Object.keys(values).length) facts[group] = values
@@ -252,7 +257,7 @@ function showWorld() {
     showTracked(worldTab,card)
   } else if (focus) {
     const rows = perspectives[focus]
-    card(focus + ' · 截至本章已知 ' + rows.length + ' 项', rows.map(r => '第' + r.chapter + '章 · ' + r.topic))
+    card(snapshot.storyline + ' · ' + focus + ' · 截至本章已知 ' + rows.length + ' 项', rows.map(r => '第' + r.chapter + '章 · ' + r.topic))
   } else if (worldTab === '人物档案') {
     for (const [name, profile] of Object.entries(state.人物)) {
       const age = Object.hasOwn(ages,name) ? ' · ' + ages[name] + ' 周岁（' + snapshot.date + '）' : ''
@@ -262,7 +267,7 @@ function showWorld() {
   } else if (worldTab === '时间线') {
     for (const event of [...dates].reverse()) {
       const distance = event.days === null ? '' : '距第' + event.previous + '章 ' + event.days + ' 天'
-      card('第' + event.chapter + '章 · ' + event.mode + ' ' + (event.date || ''), [distance,event.time,event.place,event.summary].filter(Boolean))
+      card('第' + event.chapter + '章 · ' + event.line + ' · ' + event.mode, [event.date,event.clock,event.season,distance,event.time,event.place,event.summary].filter(Boolean))
     }
   } else {
     for (const key of groups[worldTab]) {
@@ -280,6 +285,7 @@ function showWorld() {
         for (const [name,v] of Object.entries(row[key] || {})) {
           if (['规则','规则前提'].includes(key) && trackedKey(name)) continue
           if (focus) {
+            if ((row.故事线?.trim() || '主线') !== snapshot.storyline) continue
             const who = name.split('/')[0].trim()
             const owner = Object.hasOwn(state.别名, who) ? state.别名[who] : who
             if (owner !== focus || ![name,v,key].join(' ').toLowerCase().includes(filter)) continue
@@ -312,6 +318,7 @@ async function previewWorld(facts) {
   const names = Object.keys(snapshot.perspectives)
   person.replaceChildren(new Option('全部人物与原始记录',''), ...names.map(name => new Option(name,name)))
   if (names.includes(chosen)) person.value = chosen
+  el('plot-lines').replaceChildren(...[...new Set(snapshot.dates.map(d => d.line))].map(n => new Option(n,n)))
   el('world-names').replaceChildren(...Object.keys(snapshot.state.人物).map(n => new Option(n,n)))
   put('world-info',snapshot.issues.join('\n') || '预览无冲突。应用后还需保存版本。')
 }
@@ -351,6 +358,84 @@ function discardWorld() {return !changed || confirm('放弃尚未应用的设定
 el('world-close').onclick = () => {if (discardWorld()) worldPanel.close()}
 worldPanel.oncancel = e => {if (busy || !discardWorld()) e.preventDefault()}
 window.addEventListener('beforeunload',e => {if (worldPanel.open && changed) {e.preventDefault(); e.returnValue = ''}})
+
+const chronology = el('chronology')
+const chronoLine = el('chrono-line'), chronoPerson = el('chrono-person')
+let moments = []
+function drawChronology() {
+  const list = el('chrono-list')
+  const rows = moments.filter(row => (!chronoLine.value || row.line === chronoLine.value) &&
+    (!chronoPerson.value || row.people.includes(chronoPerson.value)) && (!el('chrono-flag').checked || row.notes.length))
+  if (el('chrono-sort').value === 'date') {
+    rows.sort((a,b) => Number(!a.date) - Number(!b.date) ||
+      (a.date || '').localeCompare(b.date || '') || (a.clock || '').localeCompare(b.clock || ''))
+  }
+  const total = rows.filter(row => row.notes.length).length
+  put('chrono-stats',rows.length + ' 章 · ' + total + ' 章有疑点 · 点选节点回到原章')
+  list.replaceChildren()
+  if (!rows.length) list.append(node('p',moments.length ? '当前筛选下没有记录。' : '请在世界观的时间线中填写日期和故事线，保存版本后查看。'))
+  for (const row of rows) {
+    const button = node('button','')
+    button.className = 'moment'
+    button.dataset.mode = row.mode
+    if (row.chapter === page.number) button.setAttribute('aria-current','true')
+    const when = [row.date || '日期待定',row.clock,row.season && row.season + '季',row.time,row.place].filter(Boolean)
+    button.append(node('strong','第' + row.chapter + '章 · ' + row.line + ' · ' + row.mode), node('span',when.join('　')))
+    if (row.days !== null && row.mode === '顺叙') button.append(node('span','距第' + row.previous + '章 ' + row.days + ' 天'))
+    if (row.summary) button.append(node('div',row.summary))
+    for (const line of row.details) button.append(node('div',line))
+    for (const note of row.notes) button.append(node('em',note))
+    button.onclick = () => {
+      if (row.chapter === page.number) { chronology.close(); return }
+      if (!canLeave()) return
+      run(async () => {
+        await flushDraft()
+        const next = await api('load',{n:row.chapter})
+        chronology.close()
+        render(next)
+      })
+    }
+    list.append(button)
+  }
+  list.scrollTop = 0
+}
+el('open-chronology').onclick = () => {
+  const facts = new Map(page.timeline.map(row => [row.chapter,row]))
+  const warnings = new Map()
+  for (const issue of page.findings) {
+    if (!['时间','季节','年龄','生日','行程','因果','人物'].includes(issue.kind)) continue
+    if (!warnings.has(issue.chapter)) warnings.set(issue.chapter,[])
+    warnings.get(issue.chapter).push(issue.kind + ' · ' + issue.message)
+  }
+  moments = page.dates.map(event => {
+    const row = facts.get(event.chapter), people = new Set(), details = []
+    for (const [name,fields] of Object.entries(row.人物 || {})) {
+      people.add(name)
+      const items = [fields.所在地,fields.年龄 != null && fields.年龄 + ' 岁',fields.生死,fields.出场].filter(Boolean)
+      details.push([name,...items].join(' · '))
+    }
+    for (const group of ['前提','状态']) {
+      for (const [key,value] of Object.entries(row[group] || {})) {
+        if (!key.includes('/能力/')) continue
+        people.add(key.split('/')[0])
+        details.push(group + ' · ' + key + ' · ' + value)
+      }
+    }
+    return {...event, people:[...people], details, notes:warnings.get(row.chapter) || []}
+  })
+  function choices(select, names) {
+    select.replaceChildren(new Option('全部',''), ...[...new Set(names)].map(name => new Option(name,name)))
+  }
+  choices(chronoLine,moments.map(row => row.line))
+  choices(chronoPerson,moments.flatMap(row => row.people))
+  el('chrono-flag').checked = false
+  el('chrono-sort').value = 'chapter'
+  put('chrono-scope','截至第' + page.number + '章的已保存记录。按故事日期排序时，未定日期排在末尾。')
+  drawChronology()
+  chronology.showModal()
+}
+chronoLine.onchange = chronoPerson.onchange = el('chrono-sort').onchange = el('chrono-flag').onchange = drawChronology
+el('chrono-close').onclick = () => chronology.close()
 
 const auditPanel = el('audit-panel')
 el('audit-close').onclick = () => auditPanel.close()

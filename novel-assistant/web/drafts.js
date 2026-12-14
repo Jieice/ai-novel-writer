@@ -113,6 +113,7 @@ el('draft-use').onclick = () => draftAction(async () => {
   el('body').value = item.body
   el('summary').value = item.summary
   el('facts').value = item.facts
+  await refreshLine()
   dirty = true
   count()
   put('status','已载入草稿')

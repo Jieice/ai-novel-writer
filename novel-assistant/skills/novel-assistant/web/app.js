@@ -56,6 +56,32 @@ function count() {
 let profiles = []
 const selectedProfile = name => profiles.find(p => p.name === name)
 const viewpoint = el('perspective')
+function draftLine() {
+  try {
+    const label = JSON.parse(el('facts').value || '{}').故事线
+    return label?.trim() || '主线'
+  } catch { return null }
+}
+async function refreshLine() {
+  const current = page, label = draftLine()
+  if (!current || current.storyline === label || !label) return
+  pendingWrite = null
+  el('preview').value = ''
+  el('accept').disabled = true
+  el('view-scope').hidden = true
+  try {
+    const result = await api('viewpoints',{storyline:label})
+    if (page !== current || label !== draftLine()) return
+    Object.assign(current,result,{storyline:label})
+    const old = viewpoint.selectedIndex < 0 ? null : viewpoint.value
+    const names = Object.keys(result.perspectives)
+    viewpoint.replaceChildren(new Option('作者视角',''), ...names.map(name => new Option(name,name)))
+    if (names.includes(old)) viewpoint.value = old
+    else if (old !== '') viewpoint.selectedIndex = -1
+    showPerspective()
+    put('write-status','已切换至「' + label + '」，请核对章前认知。')
+  } catch(e) { if (page === current) put('notice',e.message) }
+}
 function showPerspective() {
   const name = viewpoint.value
   el('view-scope').hidden = !name
@@ -63,7 +89,7 @@ function showPerspective() {
   list.replaceChildren()
   if (!name) return
   const records = page.perspectives[name]
-  put('known-title', name + ' · 章前已知 ' + records.length + ' 项')
+  put('known-title', page.storyline + ' · ' + name + ' · 章前已知 ' + records.length + ' 项')
   for (const {chapter, topic} of records) {
     const source = node('button', '第' + chapter + '章 · ' + topic)
     source.onclick = () => openChapter(chapter)
@@ -437,7 +463,7 @@ function previewStyle(apply) {
   styleAction(async () => {
     const body = el('body')
     const selection = el('mode').value === '润色' && body.value.slice(body.selectionStart,body.selectionEnd)
-    const result = await api('style_preview',{style:value,perspective:viewpoint.value,excerpt:selection || Array.from(body.value).slice(-500).join('')})
+    const result = await api('style_preview',{style:value,storyline:page.storyline,perspective:viewpoint.value,excerpt:selection || Array.from(body.value).slice(-500).join('')})
     if (!apply) return put('style-preview',result.text || '本次生成沿用原文，不附加口吻或词条。')
     updateStyle(result.text ? value : null)
     stylePanel.close()
@@ -688,7 +714,12 @@ el('generate').onclick = () => run(async () => {
     /同名|重名|指向多人|未标记|别名循环/.test(row.message))
   if (doubts.length && !confirm('前文有待核对的同名或身份记录，可能影响生成。\n' +
     doubts.map(row => '第' + row.chapter + '章 · ' + row.message).join('\n') + '\n仍按当前记忆生成吗？')) return
-  const request = {op:'write', perspective:viewpoint.value, perspectiveRevision:page.perspectiveRevision,
+  const storyline = (await readFacts()).故事线?.trim() || '主线'
+  if (storyline !== page.storyline) {
+    await refreshLine()
+    throw Error('请核对新故事线的记忆后重新生成')
+  }
+  const request = {op:'write', storyline, perspective:viewpoint.value, perspectiveRevision:page.perspectiveRevision,
     style, n:page.number, model:el('model').value, mode,
     profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:el('instruction').value}
   if (mode === '润色') {
@@ -793,6 +824,7 @@ document.oninput = event => {
   dirty = true
   scheduleDraft()
   if (event.target.id !== 'summary') clearEra()
+  if (event.target.id === 'facts') refreshLine()
   if (event.target.id === 'body' && pendingWrite) {
     pendingWrite = null
     el('accept').disabled = true
