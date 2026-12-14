@@ -31,6 +31,8 @@ function count() {
   put('count', (el('body').value.match(/[一-龥]/g) || []).length + ' 字')
 }
 function render(data) {
+  resetSearch()
+  el('whole').checked = false
   page = data
   dirty = false
   put('title', data.title)
@@ -45,6 +47,14 @@ function render(data) {
   el('facts').value = JSON.stringify(facts, null, 2)
   count()
   for (const id of ['list','graph','timeline','versions']) el(id).replaceChildren()
+  el('reminders').hidden = !data.reminders.length
+  el('reminders').replaceChildren(node('strong', '伏笔提醒'))
+  for (const item of data.reminders) {
+    const link = node('button', item.key + ' · ' + item.status + '（第' + item.due + '章）')
+    link.title = '查看第' + item.chapter + '章的期限记录'
+    link.onclick = () => openChapter(item.chapter)
+    el('reminders').append(link)
+  }
   for (const c of data.chapters) {
     const heading = c.heading.split('\n')[0].replace(/^#*\s*第\d+章[\s_]*/, '')
     const button = node('button', '第' + c.n + '章　' + heading)
@@ -87,7 +97,45 @@ function openChapter(n) {
   if (canLeave()) run(async () => render(await api('load', {n})))
 }
 window.onbeforeunload = e => { if (dirty) {e.preventDefault(); e.returnValue = ''} }
-document.oninput = () => { dirty = true; count(); put('status', '尚未保存') }
+let searchOffset = 0
+function resetSearch() {
+  searchOffset = 0
+  el('results').replaceChildren()
+  el('more').hidden = true
+}
+function searchChapters() {
+  const query = el('query').value.trim()
+  const whole = el('whole').checked
+  if (!query || !page) return
+  run(async () => {
+    const result = await api('search', {query, whole, offset:searchOffset})
+    if (query !== el('query').value.trim() || whole !== el('whole').checked) return
+    if (!result.hits.length) put('results', whole ? '全书未找到相关记录' : '前文未找到相关记录')
+    for (const hit of result.hits) {
+      const button = node('button', '')
+      button.append(node('strong', '第' + hit.chapter + '章 · ' + hit.source + ' · ' + hit.matched),
+                    node('span', hit.excerpt))
+      button.onclick = () => openChapter(hit.chapter)
+      el('results').append(button)
+    }
+    searchOffset = result.next_offset
+    el('more').hidden = searchOffset === null
+  })
+}
+el('query').oninput = el('whole').onchange = resetSearch
+el('search').onsubmit = event => {
+  event.preventDefault()
+  if (busy) return
+  resetSearch()
+  searchChapters()
+}
+el('more').onclick = searchChapters
+document.oninput = event => {
+  if (!event.target.matches('textarea')) return
+  dirty = true
+  count()
+  put('status', '尚未保存')
+}
 el('new').onclick = () => openChapter((page.chapters.at(-1)?.n || 0) + 1)
 el('save').onclick = () => run(async () => {
   const facts = JSON.parse(el('facts').value || '{}')

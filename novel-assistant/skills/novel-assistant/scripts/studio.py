@@ -20,7 +20,7 @@ def load(root, n):
         row = db.execute('SELECT * FROM current WHERE n=?', (n,)).fetchone()
         if not row and n != latest + 1:
             raise ValueError('请重新载入目录')
-        report = m.replay(db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n,)))
+        report = m.replay(db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n,)), writing=n)
     return dict(title=root.name, chapters=chapters, number=n, history=m.history(root, n),
                 revision=row['id'] if row else 0, body=row['body'] if row else '',
                 facts=json.loads(row['facts']) if row else {}, **report)
@@ -33,6 +33,9 @@ def dispatch(root, data):
         raise ValueError('章号无效')
     if op == 'load':
         return load(root, n)
+    if op == 'search':
+        before = None if data.get('whole') is True else n
+        return m.search(root, data['query'], before, data.get('offset', 0))
     if op == 'check':
         return inspect_text(data['body'], n)
     if op == 'export':

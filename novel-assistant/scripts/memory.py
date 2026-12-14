@@ -141,7 +141,9 @@ def validate(facts):
     for k, v in facts.items():
         if k in ('摘要', '时间', '地点') and isinstance(v, str):
             continue
-        if k in ('状态', '前提', '关系', '伏笔', '认知', '知情前提') and isinstance(v, dict):
+        if k in ('状态', '前提', '关系', '别名', '伏笔', '认知', '知情前提') and isinstance(v, dict):
+            if k == '别名' and any(not isinstance(key, str) or not key.strip() for key in v):
+                raise ValueError('别名不能为空')
             if all(isinstance(x, str) and x.strip() for x in v.values()):
                 continue
         if k == '收支' and isinstance(v, dict) and all(type(x) is int for x in v.values()):
@@ -151,8 +153,8 @@ def validate(facts):
         raise ValueError(f'无法识别的字段或值类型 {k}')
 
 
-def replay(rows):
-    state = {k: {} for k in ('状态', '关系', '伏笔', '认知', '余额', '期限')}
+def replay(rows, *, writing=None):
+    state = {k: {} for k in ('状态', '关系', '别名', '伏笔', '认知', '余额', '期限')}
     issues, sources, timeline = [], {}, []
     for row in rows:
         n, facts = row['n'], json.loads(row['facts'])
@@ -163,7 +165,7 @@ def replay(rows):
                     src = sources.get((group, key))
                     evidence = f'第{src}章记录为{old}' if src else '此前无记录'
                     issues.append(f'第{n}章需要{key}为{value}，{evidence}')
-        for group in ('状态', '关系', '伏笔', '认知', '期限'):
+        for group in ('状态', '关系', '别名', '伏笔', '认知', '期限'):
             for key, value in facts.get(group, {}).items():
                 state[group][key] = value
                 sources[group, key] = n
@@ -173,10 +175,16 @@ def replay(rows):
             if balance < 0:
                 issues.append(f'第{n}章 {key} 余额为 {balance}，请核对期初余额与收支')
         timeline.append(dict(chapter=n, **facts))
-    for key, due in state['期限'].items():
-        if due <= timeline[-1]['chapter'] and state['伏笔'].get(key) != '已回收':
+    reminders = []
+    for key, due in sorted(state['期限'].items(), key=lambda item: item[1]):
+        if state['伏笔'].get(key) == '已回收':
+            continue
+        if writing is not None and due <= writing:
+            reminders.append(dict(key=key, due=due, chapter=sources['期限', key],
+                                  status='本章到期' if due == writing else '已逾期'))
+        if due <= timeline[-1]['chapter']:
             issues.append(f'{key} 预计第{due}章回收，请核对')
-    return dict(state=state, issues=issues, timeline=timeline)
+    return dict(state=state, issues=issues, timeline=timeline, reminders=reminders)
 
 
 def overview(db):
@@ -295,17 +303,56 @@ def history(root, n):
             'SELECT id,created,length(body) AS characters FROM versions WHERE n=? ORDER BY id DESC', (n,))]
 
 
+def find_hits(db, query, aliases, until, *, per_term=None):
+    terms = dict.fromkeys(query.split())
+    if not terms:
+        return
+    variants = {}
+    for term in terms:
+        canonical = aliases.get(term, term)
+        names = [name for name, target in aliases.items() if target == canonical]
+        variants[term] = list(dict.fromkeys([term, canonical, *names]))
+    counts = dict.fromkeys(terms, 0)
+    # 每章只读一次，先匹配正文，再查事实，优先展示输入的称呼。
+    for row in db.execute('SELECT n,body,facts FROM current WHERE n<=? ORDER BY n DESC', (until,)):
+        for term, names in variants.items():
+            if per_term and counts[term] >= per_term:
+                continue
+            for column, source in (('body', '正文'), ('facts', '事实')):
+                text = row[column]
+                matched = next((name for name in names if name in text), None)
+                if matched:
+                    pos = text.index(matched)
+                    yield dict(term=term, matched=matched, chapter=row['n'], source=source,
+                               excerpt=text[max(0, pos-100):pos+len(matched)+100])
+                    counts[term] += 1
+                    break
+        if per_term and min(counts.values()) >= per_term:
+            break
+
+
+def search(root, query, before=None, offset=0):
+    from itertools import islice
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError('请输入关键词')
+    if type(offset) is not int or not 0 <= offset < 2**63-21:
+        raise ValueError('分页位置无效')
+    if before is not None and not 1 <= before <= 2**63-1:
+        raise ValueError('截止章号无效')
+    until = before - 1 if before is not None else 2**63-1
+    with database(root) as db:
+        aliases = {}
+        for row in db.execute('SELECT facts FROM current WHERE n<=? ORDER BY n', (until,)):
+            aliases.update(json.loads(row['facts']).get('别名', {}))
+        hits = list(islice(find_hits(db, query, aliases, until), offset, offset + 21))
+    return dict(hits=hits[:20], next_offset=offset + 20 if len(hits) > 20 else None)
+
+
 def context(root, n, query=''):
     with database(root) as db:
-        report = replay(db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,)))
+        report = replay(db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,)), writing=n)
         previous = db.execute('SELECT body FROM current WHERE n=?', (n-1,)).fetchone()
-        hits = []
-        for term in dict.fromkeys(query.split()):
-            for row in db.execute('''SELECT n,body,facts FROM current WHERE n<? AND
-                    (instr(body,?) OR instr(facts,?)) ORDER BY n DESC LIMIT 5''', (n, term, term)):
-                pos = row['body'].find(term)
-                quote = row['body'][max(0,pos-100):pos+len(term)+100] if pos >= 0 else row['facts']
-                hits.append(dict(term=term, chapter=row['n'], excerpt=quote))
+        hits = list(find_hits(db, query, report['state']['别名'], n-1, per_term=5))
     report['timeline'] = report['timeline'][-3:]
     report['previous'] = previous['body'][-500:] if previous else ''
     if n > 1 and not previous:

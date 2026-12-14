@@ -53,6 +53,11 @@ def main():
     recover = sub.add_parser('recover', help='从作品备份恢复到新目录')
     recover.add_argument('archive', type=Path)
     recover.add_argument('dest', type=Path)
+    search = sub.add_parser('search', help='检索已保存的正文和章节事实')
+    search.add_argument('root', type=Path)
+    search.add_argument('query')
+    search.add_argument('--before', type=int, help='仅查指定章之前的内容')
+    search.add_argument('--offset', type=int, default=0)
     sub.add_parser('sync').add_argument('root', type=Path)
     sub.add_parser('stats').add_argument('root', type=Path)
     for name in ('check', 'export', 'save', 'context', 'history', 'restore', 'branch', 'review', 'extract'):
@@ -106,6 +111,8 @@ def main():
             result = editorial.extract(a.root, a.number, models)
         else:
             result = editorial.review(a.root, a.number, a.full, models, a.query)
+    elif a.cmd == 'search':
+        result = memory.search(a.root, a.query, a.before, a.offset)
     elif a.cmd == 'sync':
         result = memory.sync(a.root)
     elif a.cmd == 'save':

@@ -23,4 +23,12 @@ textarea{width:100%;resize:vertical;padding:10px}textarea:focus{outline:1px soli
 summary{margin-top:8px;color:var(--sea)}.edge{gap:4px;justify-content:space-between;margin-bottom:8px}.edge span{padding:5px 10px;background:#e3eee6;border-radius:16px}.edge small{flex:1;letter-spacing:0;text-align:center;border-bottom:1px solid #96afa2}
 #timeline div{border-left:2px solid #d4a15e;padding:3px 10px 12px}aside{overflow-wrap:anywhere}
 dialog{width:min(920px,94vw);border:none;border-radius:12px;color:inherit;padding:26px}dialog::backdrop{background:#19373466}.compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:54vh;overflow:auto;font:16px/1.9 serif}form{justify-content:flex-end}
+#search{gap:6px}#search button{flex:none}
+#query{min-width:0;flex:1;font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.scope{display:block;margin:6px 0 12px}.scope input{accent-color:var(--sea);vertical-align:middle}
+#results{max-height:35vh;overflow:auto;font-size:13px}
+#results button,#reminders button{display:block;text-align:left;width:100%;margin:0 0 6px;padding:8px 10px;overflow-wrap:anywhere}
+#results strong{display:block;color:var(--sea)}#results span{white-space:pre-wrap}
+#reminders{color:#7f441b;padding:12px;background:#fcf0d8;border-radius:8px}
+#reminders button{background:transparent;border:0;padding:4px 0;margin:0}
 @media(max-width:850px){main{display:block;height:auto}header{height:auto;min-height:64px;flex-wrap:wrap;gap:6px;padding:10px}.brand{font-size:15px;gap:6px}.primary{padding:7px 12px}nav,aside,article{padding:18px}nav{max-height:230px}nav small{display:none}h1{font-size:23px;margin:0}#stats{margin:0}#new{margin:8px 0}#list{display:flex;overflow:auto;gap:5px}#list button{width:auto;flex:none;max-width:200px}article{height:72dvh}.tools{gap:6px}.tools button{padding:5px 10px}#body{font-size:17px;padding:16px 0}.compare{grid-template-columns:1fr}pre{max-height:25vh}}
