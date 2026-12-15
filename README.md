@@ -2,7 +2,7 @@
 
 面向长篇小说和连载创作的本地工作台与 AI 助手。正文以 Markdown 文件保存，创作时可按章节追踪人物、时间、设定、关系和伏笔。你可以使用 Windows 便携版，也可以安装独立技能或 Claude 插件。
 
-**当前版本 v3.9.6** · [查看最新版本与全部下载](https://github.com/Jieice/ai-novel-writer/releases/latest) · [使用手册](docs/guide.md)
+**当前版本 v3.9.7** · [查看最新版本与全部下载](https://github.com/Jieice/ai-novel-writer/releases/latest) · [使用手册](docs/guide.md)
 
 ![AI小说创作系统工作台，展示章节正文、人物关系和写作工具](docs/assets/studio.png)
 

@@ -141,7 +141,9 @@ def suggest(root, data, models, timeout):
     proposed = {}
     for row in rows:
         group, *parts = row['path']
-        if len(parts) == 1:
+        if group == '人物' and parts[-1] in identity.PROFILE_ENTITIES:
+            proposed.setdefault('人物', {}).setdefault(parts[0], {})[parts[-1]] = row['value']
+        elif len(parts) == 1:
             proposed.setdefault(group, []).append(parts[0])
         elif group == '地点':
             proposed[group] = row['value']
@@ -150,7 +152,10 @@ def suggest(root, data, models, timeout):
     for row in rows:
         group, *parts = row['path']
         issue = identity.ambiguous(groups, group, parts[0], row['value']) if parts else ''
-        kind, name = identity.entity(group, parts[0] if parts else row['value'])
+        if group == '人物' and parts[-1] in identity.PROFILE_ENTITIES:
+            kind, name = identity.PROFILE_ENTITIES[parts[-1]], row['value'].strip()
+        else:
+            kind, name = identity.entity(group, parts[0] if parts else row['value'])
         issue = issue or identity.check_entity(tracked, kind, name)
         if issue:
             warnings.append(issue)

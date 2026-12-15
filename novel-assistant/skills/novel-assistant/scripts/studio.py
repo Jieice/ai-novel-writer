@@ -340,8 +340,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; object-src 'none'")
         self.send_header('Content-Length', str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.end_headers()
+            self.wfile.write(payload)
+        except ConnectionError:
+            # 刷新页面会取消旧请求，不能再向同一连接发送错误响应。
+            self.close_connection = True
 
     def do_GET(self):
         assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),

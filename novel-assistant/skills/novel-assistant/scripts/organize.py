@@ -13,12 +13,8 @@ KINDS = ('人物', '物品', '地点', '势力', '伏笔')
 
 def names(facts):
     yield from identity.entities(facts)
-    for name, profile in facts.get('人物', {}).items():
+    for name in facts.get('人物', {}):
         yield '人物', name
-        if profile.get('所在地'):
-            yield '地点', profile['所在地']
-        if profile.get('标志性道具'):
-            yield '物品', profile['标志性道具']
     for key, target in facts.get('别名', {}).items():
         yield '称呼', key
         yield '人物', target
@@ -29,17 +25,17 @@ def names(facts):
                 yield '持有人或状态', value
     for group in ('关系', '状态', '前提', '认知', '知情前提', '收支'):
         for key, value in facts.get(group, {}).items():
-            if '/' in key:
-                for name in identity.references(group, key, value):
-                    yield '人物', name
+            for name in identity.references(group, key, value):
+                # 未分类状态也可能是普通设定，只用于碰撞检查和已登记人物的联动。
+                yield ('人物' if '/' in key else '单项状态'), name
 
 
 def rewrite(facts, kind, old, new):
     edits = []
     for group, values in list(facts.items()):
-        if kind == '地点' and group == '地点' and values == old:
+        if kind == '地点' and group == '地点' and values.strip() == old:
             facts[group] = new
-            edits.append([group, old, new])
+            edits.append([group, values, new])
         if not isinstance(values, dict):
             continue
         updated = {}
@@ -52,23 +48,25 @@ def rewrite(facts, kind, old, new):
                     parts = key.split('/')
                     if len(parts) == 2 and any(p.strip() == old for p in parts):
                         dest = '/'.join(new if p.strip() == old else p for p in parts)
-                elif group in ('状态', '前提', '认知', '知情前提', '收支') and '/' in key:
-                    who, rest = key.split('/', 1)
-                    if who.strip() == old:
-                        dest = new + '/' + rest
+                elif group in ('状态', '前提', '认知', '知情前提', '收支'):
+                    if old in identity.references(group, key, value):
+                        _, sep, rest = key.partition('/')
+                        dest = new + sep + rest
                 elif (group == '别名' or (group in ('规则', '规则前提') and key.startswith('物品/'))) and value == old:
                     result = new
-            elif kind in identity.TRACKED and group in ('规则', '规则前提') and key == kind + '/' + old:
-                dest = kind + '/' + new
-            elif kind == '伏笔' and group in ('伏笔', '期限') and key == old:
-                dest = new
-            elif kind == '物品' and group == '收支' and key.rsplit('/', 1)[-1] == old:
-                dest = key[:-len(old)] + new
+            elif identity.entity(group, key) == (kind, old):
+                if group in ('规则', '规则前提'):
+                    dest = kind + '/' + new
+                elif group == '收支':
+                    owner, sep, _ = key.rpartition('/')
+                    dest = owner + sep + new
+                else:
+                    dest = new
             elif group == '人物' and kind in ('地点', '物品'):
                 field = '所在地' if kind == '地点' else '标志性道具'
-                if value.get(field) == old:
+                if value.get(field, '').strip() == old:
                     result = dict(value, **{field: new})
-                    edits.append([f'人物 · {key} · {field}', old, new])
+                    edits.append([f'人物 · {key} · {field}', value[field], new])
             if dest != key:
                 if dest in values or dest in updated:
                     raise ValueError(f'{group}已有「{dest}」，无法覆盖')
@@ -85,7 +83,7 @@ def manage(root, data):
     with memory.database(root) as db:
         rows = list(db.execute('SELECT n,id,facts FROM current ORDER BY n'))
         records = [(r, json.loads(r['facts'])) for r in rows]
-        catalog = {k: set() for k in (*KINDS, '称呼', '持有人或状态')}
+        catalog = {k: set() for k in (*KINDS, '称呼', '持有人或状态', '单项状态')}
         for _, facts in records:
             for kind, name in names(facts):
                 if name:
@@ -93,13 +91,16 @@ def manage(root, data):
         if op == 'organize_list':
             return {k: sorted(catalog[k]) for k in KINDS}
         kind, old, new = data['kind'], data['old'], data['new']
-        if kind not in KINDS or not isinstance(old, str) or '/' in old or old not in catalog[kind]:
+        if kind not in KINDS or not isinstance(old, str) or old not in catalog[kind]:
             raise ValueError('找不到原档案，请重新打开整理窗口')
-        if (not isinstance(new, str) or not new.isprintable() or new != new.strip() or
-                not re.fullmatch(r'[^/（）]+(?:（[^/（）]+）)?', new) or not identity.base(new).strip()):
+        if kind == '人物' and '/' in old:
+            raise ValueError('人物名含有关系分隔符，请先在世界观逐条核对')
+        match = isinstance(new, str) and re.fullmatch(r'([^（）]+)(?:（([^（）]+)）)?', new)
+        if (not match or not new.isprintable() or (kind != '伏笔' and '/' in new) or
+                any(part != part.strip() for part in match.groups() if part)):
             raise ValueError('请填完整新名称，标记只填一次，如李明（医生）')
         if new in catalog[kind] or (kind == '人物' and (
-                new in catalog['持有人或状态'] or old in catalog['称呼'] or
+                new in catalog['持有人或状态'] or new in catalog['单项状态'] or old in catalog['称呼'] or
                 new in catalog['称呼'] or identity.base(new) in catalog['称呼'])):
             raise ValueError('新名称已有记录或涉及同名别名，请先核对以免混合档案')
         changes, preview = {}, []

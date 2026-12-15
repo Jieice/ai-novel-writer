@@ -196,6 +196,18 @@ def fact_keys(facts):
     return keys
 
 
+def term_position(text, term):
+    # 事实名称也会进入关键词列表，编号两端不能截断连续数字。
+    pos = text.find(term)
+    while pos >= 0:
+        end = pos + len(term)
+        if not ((pos and term[0].isdigit() and text[pos - 1].isdigit()) or
+                (end < len(text) and term[-1].isdigit() and text[end].isdigit())):
+            return pos
+        pos = text.find(term, pos + 1)
+    return -1
+
+
 def impact(root, n, data):
     body, facts, query = data['body'], data['facts'], data.get('query', '')
     if not isinstance(body, str) or not isinstance(query, str) or type(data.get('revision')) is not int:
@@ -240,6 +252,7 @@ def impact(root, n, data):
     pairs = {t for t in pairs if not any(c.isdigit() for c in t)}
     groups = {'前提': '状态', '知情前提': '认知', '规则前提': '规则', '期限': '伏笔'}
     changed_keys = {(groups.get(g,g), k) for g,k in changed if k}
+    renamed = {key for group, key in before.keys() ^ after.keys() if group == '人物'}
     # 每章一票，避免同一段反复出现使普通词压过稀有线索。
     counts = Counter()
     candidates = {}
@@ -255,10 +268,16 @@ def impact(root, n, data):
         chapter, text = row['n'], saved['body']
         notes = reasons.get(chapter, [])
         following = json.loads(row['facts'])
-        for group, key in fact_keys(following):
-            if (groups.get(group,group), key) in changed_keys:
+        for (group, key), value in fact_keys(following).items():
+            if ((groups.get(group,group), key) in changed_keys or
+                    (renamed and not renamed.isdisjoint(identity.references(group, key, value)))):
                 notes.append(f'关联记录 · {group} · {key}')
-        match = next((t for t in ordered if t in text), '')
+        match = ''
+        for term in ordered:
+            pos = term_position(text, term)
+            if pos >= 0:
+                match = term
+                break
         if chapter in conflicts:
             level = '冲突'
         elif chapter in reasons:
@@ -267,10 +286,10 @@ def impact(root, n, data):
             level = '关联记录' if notes else '字词'
         if not match and candidates.get(chapter):
             match = min(candidates[chapter], key=lambda t: (counts[t], t))
+            pos = text.index(match)
             if not notes and counts[match] > 1 and counts[match] * 2 > len(later):
                 level = '常见字词'
         if match:
-            pos = text.index(match)
             notes.append(f'原文提及「{short_label(match)}」 · ' + text[max(0,pos-20):pos+40])
         if notes:
             hits.append(dict(chapter=chapter, line=following.get('故事线','主线'), reasons=notes, title=match, level=level))

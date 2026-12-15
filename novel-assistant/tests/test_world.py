@@ -99,6 +99,23 @@ class WorldTest(unittest.TestCase):
         self.assertFalse(self.call('impact', **fields)['hits'])
         self.assertEqual([r['chapter'] for r in self.call('impact', query='第9号', **fields)['hits']], [3])
 
+    def test_impact_numbered_facts_match_whole_numbers(self):
+        first = self.save(1, {'规则': {'物品/第9': '阿禾'}})
+        self.save(2, {}, '第90号。')
+        self.save(3, {}, '第91号，然后是第9号。')
+        result = self.call('impact', body=first['body'], revision=first['revision'], facts={})
+        self.assertEqual([r['chapter'] for r in result['hits']], [3])
+
+    def test_impact_indirect_person_references(self):
+        first = self.save(1, {'人物': {'阿禾': {'身份': '船工'}}})
+        self.save(2, {'关系': {'乙/阿禾': '师徒'}})
+        self.save(3, {'规则前提': {'物品/铜锁': '阿禾'}})
+        self.save(4, {'收支': {'阿禾': 1}, '状态': {'阿禾弟/年龄': '十八'}})
+        self.save(5, {'知情前提': {'阿禾/失踪': '知道'}})
+        result = self.call('impact', body=first['body'], revision=first['revision'], facts={})
+        self.assertEqual([(r['chapter'], r['level']) for r in result['hits']],
+                         [(2, '关联记录'), (3, '关联记录'), (5, '关联记录')])
+
     def test_visuals_are_local_to_line(self):
         self.save(1, {'人物': {'阿禾': {'身份': '船工', '外貌': '长发', '服装': '蓝衣', '标志性道具': '铜锁'}}})
         other = self.save(2, {'故事线': '支线', '人物': {'阿禾': {'服装': '绿衣'}}})
@@ -150,6 +167,32 @@ class WorldTest(unittest.TestCase):
         self.assertEqual(last['规则前提'], {'地点/云城（北）': '开'})
         self.assertEqual(last['收支'], {'李明/铜锁（北）': 1})
         self.assertEqual(last['期限'], {'来信（北）': 7})
+
+    def test_organize_standalone_state_and_legacy_names(self):
+        self.save(1, {'人物': {'阿禾': {'身份': '船工'}}, '状态': {'阿禾': '在港'}, '收支': {'阿禾': 3},
+                      '伏笔': {'A/B': '埋入'}, '地点': ' 云城 ', '规则': {'物品/ 铜锁 ': '完好'}})
+        self.save(2, {'前提': {'阿禾': '在港'}, '期限': {'A/B': 3}, '地点': '云城', '收支': {'乙/ 铜锁 ': 1}})
+        for kind, old, new in [('人物', '阿禾', '阿禾（船工）'), ('伏笔', 'A/B', '身世'),
+                               ('地点', '云城', '旧城'), ('物品', '铜锁', '旧锁')]:
+            fields = dict(kind=kind, old=old, new=new)
+            plan = self.call('organize_preview', **fields)
+            self.assertEqual([r['n'] for r in plan['rows']], [1, 2])
+            self.call('organize_apply', **fields, stamp=plan['stamp'], selected=[1, 2])
+        first, second = self.call('load')['facts'], self.call('load', 2)['facts']
+        self.assertEqual(first['状态'], {'阿禾（船工）': '在港'})
+        self.assertEqual(second['前提'], first['状态'])
+        self.assertEqual(first['收支'], {'阿禾': 3})
+        self.assertEqual(first['地点'], '旧城')
+        self.assertEqual(first['规则'], {'物品/旧锁': '完好'})
+        self.assertEqual(second['收支'], {'乙/旧锁': 1})
+        self.assertEqual(second['期限'], {'身世': 3})
+
+    def test_organize_blocks_empty_tags_and_existing_state(self):
+        self.save(1, {'人物': {'甲': {'身份': '医生'}}})
+        self.save(2, {'前提': {'乙': '在港'}})
+        for target in ('乙', '李明（ ）', '李明 （医生）', '李明（ 医生）'):
+            with self.assertRaises(ValueError):
+                self.call('organize_preview', kind='人物', old='甲', new=target)
 
     def test_organize_rejects_target_in_item_or_alias(self):
         self.save(1, {'人物': {'甲': {'身份': '水手'}}, '别名': {'小甲': '甲'}})

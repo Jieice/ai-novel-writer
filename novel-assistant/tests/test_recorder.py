@@ -55,6 +55,22 @@ class RecorderTest(unittest.TestCase):
             studio.dispatch(self.book, dict(data, op='save_memory', facts={'摘要': '甲上船'}, base=result['base']))
         self.assertEqual(studio.load(self.book, 2)['body'], '夜。')
 
+    def test_profile_item_and_location_need_complete_labels(self):
+        memory.save(self.book, 1, {'规则': {'物品/铜锁（东）': '甲', '物品/铜锁（西）': '乙',
+                                        '地点/云城（南）': '开', '地点/云城（北）': '关'}}, body='清晨。', revision=0)
+        fields = {'人物': {'甲': {'标志性道具': '铜锁', '所在地': '云城'}}}
+        data = dict(self.request, n=2, body='甲在云城捡起铜锁。')
+        with patch.object(recorder.editorial, 'model_call', return_value=json.dumps(fields)):
+            result = recorder.suggest(self.book, data, {'记录员': []}, 10)
+        self.assertEqual(result['rows'], [])
+        self.assertEqual(len(result['warnings']), 2)
+        report = studio.dispatch(self.book, dict(op='world', n=2, facts=fields))
+        self.assertEqual(len([r for r in report['findings'] if r['kind'] == '同名']), 2)
+        fields['人物']['甲'] = {'标志性道具': '铜锁（西）', '所在地': '云城（南）'}
+        with patch.object(recorder.editorial, 'model_call', return_value=json.dumps(fields)):
+            result = recorder.suggest(self.book, data, {'记录员': []}, 10)
+        self.assertEqual([r.get('manual') for r in result['rows']], [True, True])
+
     def test_concurrent_change_during_generation(self):
         def update(*args):
             memory.save(self.book, 1, {}, body='另一版。', revision=0)

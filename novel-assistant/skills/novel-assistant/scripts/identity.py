@@ -31,6 +31,8 @@ def references(group, key, value):
         return [part.strip() for part in key.split('/')]
     if group == '别名' or (group in ('规则', '规则前提') and key.startswith('物品/')):
         return [value]
+    if group == '收支' and '/' not in key:
+        return []
     if group in ('认知', '知情前提', '收支', '状态', '前提'):
         return [key.split('/')[0].strip()]
     return []
@@ -45,6 +47,7 @@ def ambiguous(groups, group, key, value):
 
 
 TRACKED = ('物品', '势力', '地点')
+PROFILE_ENTITIES = {'所在地': '地点', '标志性道具': '物品'}
 
 
 def entity(group, key):
@@ -62,6 +65,10 @@ def entity(group, key):
 
 
 def entities(facts):
+    for profile in facts.get('人物', {}).values():
+        for field, kind in PROFILE_ENTITIES.items():
+            if profile.get(field):
+                yield kind, profile[field].strip()
     for group in ('规则', '规则前提', '伏笔', '期限', '收支', '余额'):
         for key in facts.get(group, {}):
             kind, name = entity(group, key)

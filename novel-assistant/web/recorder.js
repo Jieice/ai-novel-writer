@@ -63,6 +63,10 @@ async function getRecords(saved=false) {
     recordMessage(prefix + '正在提取，请稍候……')
     const model = el('record-model').value
     const tracked = Object.fromEntries(['规则','规则前提','伏笔','期限','收支'].map(k => [k,Object.keys(draft.facts[k] || {})]))
+    for (const profile of Object.values(draft.facts.人物 || {})) {
+      if (profile?.所在地) tracked.规则.push('地点/' + profile.所在地)
+      if (profile?.标志性道具) tracked.规则.push('物品/' + profile.标志性道具)
+    }
     const result = await api('suggest',{body:draft.body,storyline:draft.facts.故事线,tracked,people:Object.keys(draft.facts.人物 || {}),model,profileRevision:selectedProfile(model)?.revision})
     if (result.warnings?.length) put('record-warnings','已跳过未能区分的记录。' + result.warnings.join('。'))
     proposal = {draft,base:result.base,entries:[]}
