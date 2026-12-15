@@ -76,7 +76,7 @@ def check_version(root, n, revision, base=None):
         latest = memory.latest_revision(db, n)
         if (type(revision) is not int or revision != (row['id'] if row else 0) or
                 (base is not None and latest != base)):
-            raise ValueError('本章或前文已修改，请重新载入并提取')
+            raise ValueError('本章或前文已修改，请重新载入后重试')
         if not row and n != db.execute('SELECT coalesce(max(n),0)+1 FROM current').fetchone()[0]:
             raise ValueError('请重新载入目录')
         return latest

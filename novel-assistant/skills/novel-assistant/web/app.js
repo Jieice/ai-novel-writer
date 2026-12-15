@@ -107,9 +107,18 @@ viewpoint.onchange = () => {
   showPerspective()
   destination()
 }
+let teamPlan = {}
+function roleModel(role, fallback=el('model').value) {
+  const name = teamPlan.roles?.[role]
+  return name === undefined ? fallback : page.models.includes(name) ? name : ''
+}
 function destination() {
+  const recorder = roleModel('记录员')
+  const target = selectedProfile(recorder)
+  put('auto-target', ' · ' + (recorder ? recorder + ' · ' + (target?.url || '本地命令') : '记录员配置已失效'))
   const item = selectedProfile(el('model').value)
   const scope = viewpoint.value ? '本章草稿与人物已知事项' : '草稿与前文记忆'
+  if (!el('model').value) return put('destination','请重新选择写作模型。')
   put('destination', item ? (item.ready ? '' : '需重新填写密钥 · ') + item.model + ' · ' + scope + '将发送到 ' + item.url : '使用本地命令，数据去向取决于该命令。')
 }
 el('model').onchange = () => {el('auto-record').checked = false; destination()}
@@ -596,6 +605,8 @@ function render(data) {
   resetSearch()
   el('whole').checked = false
   const models = data.models ?? page?.models ?? []
+  const initial = !page
+  if (data.team) teamPlan = data.team
   const previousView = viewpoint.selectedIndex < 0 ? null : viewpoint.value
   page = data
   const names = Object.keys(data.perspectives)
@@ -605,7 +616,11 @@ function render(data) {
   showPerspective()
   beginDraft()
   updateStyle(style)
-  showModels({...data, models})
+  showModels({...data, models}, initial && teamPlan.roles ? teamPlan.roles.主笔 : el('model').value)
+  if (initial && teamPlan.roles && !models.includes(teamPlan.roles.主笔)) {
+    el('model').selectedIndex = -1
+    destination()
+  }
   dirty = false
   pendingWrite = null
   el('preview').value = ''
@@ -884,8 +899,9 @@ el('save').onclick = () => run(async () => {
     }
   }
   const auto = el('auto-record').checked && page.models.length
-  const model = el('model').value
+  const model = roleModel('记录员')
   await saveDraftVersion('save', {body:el('body').value, facts})
+  if (auto && !model) return put('notice','已保存正文。记录员配置已失效，请重新分配。')
   if (auto) {
     openRecorder(model)
     await getRecords(true)

@@ -14,6 +14,7 @@ import era_audit
 import continuity
 import identity
 import recorder
+import team
 import recall
 import outline
 import drafts
@@ -189,6 +190,7 @@ def dispatch(root, data, models=None):
         with lexicon.storage() as db:
             row = db.execute("SELECT value FROM preferences WHERE name='theme'").fetchone()
             result['theme'] = row[0] if row else 'day'
+            result['team'] = team.read(db, root)
         result['models'] = sorted((models or {}).keys())
         return result
     if isinstance(op, str) and op.startswith('era_'):
@@ -329,6 +331,7 @@ class Handler(BaseHTTPRequestHandler):
                   '/outline.js': ('outline.js', 'text/javascript'),
                   '/drafts.js': ('drafts.js', 'text/javascript'),
                   '/recorder.js': ('recorder.js', 'text/javascript'),
+                  '/team.js': ('team.js', 'text/javascript'),
                   '/world.js': ('world.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         if self.path not in assets:
             return self.send_error(404)
@@ -346,10 +349,16 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > 8 * 1024 * 1024:
                 return self.send_error(413)
             data = json.loads(self.rfile.read(length), object_pairs_hook=identity.unique)
-            if data.get('op') in ('write', 'outline_generate', 'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
+            if data.get('op') in ('team_save', 'team_preview', 'team_review', 'write', 'outline_generate',
+                                   'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
                     return self.reply(dict(error='已有模型任务正在运行'), status=409)
                 try:
+                    if data['op'] == 'team_save':
+                        return self.reply(team.save(self.server.root, data, self.server.models))
+                    if data['op'] in ('team_preview', 'team_review'):
+                        return self.reply(team.review(self.server.root, data, self.server.models,
+                                                      self.server.write_timeout, prepare_write))
                     if data['op'] == 'outline_generate':
                         return self.reply(outline.generate(data, self.server.models, self.server.write_timeout))
                     if data['op'] == 'suggest':

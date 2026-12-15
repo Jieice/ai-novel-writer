@@ -20,7 +20,7 @@ function openRecorder(name) {
 }
 el('open-record').onclick = () => {
   if (!page.models.length) return el('settings').click()
-  openRecorder(page.models.includes('记录员') ? '记录员' : el('model').value)
+  openRecorder(roleModel('记录员',page.models.includes('记录员') ? '记录员' : el('model').value))
 }
 el('record-model').onchange = resetRecords
 recordPanel.oncancel = event => {if (busy) event.preventDefault()}

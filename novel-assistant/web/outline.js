@@ -19,7 +19,7 @@
     accepted = candidate.value = ''
     el('outline-genre').value = data.genre
     model.replaceChildren(...page.models.map(name => new Option(name, name)))
-    model.value = el('model').value
+    model.value = roleModel('大纲')
     reference.checked = false
     destination()
     info('只保存当前大纲。候选稿请先追加或替换，原稿自动保留在大纲历史中。')

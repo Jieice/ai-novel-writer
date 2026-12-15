@@ -81,7 +81,7 @@ def store_profile(name, item):
                        (name, item.url, item.model, item.temperature, item.tokens, item.needs_key))
 
 
-def complete(item, packet, timeout):
+def complete(item, packet, timeout, *, usage=None):
     if item.needs_key and not item.key:
         raise ValueError('请先在模型设置中重新填写密钥并保存')
     address = urlsplit(item.url)
@@ -93,6 +93,9 @@ def complete(item, packet, timeout):
         headers['Authorization'] = 'Bearer ' + item.key
     if packet is None:
         messages = [dict(role='user', content='请只回复 OK。')]
+    elif packet['模式'] == '协作审稿':
+        messages = [dict(role='system', content=packet['指令']),
+                    dict(role='user', content=json.dumps(packet['材料'], ensure_ascii=False))]
     elif packet['模式'] == '大纲规划':
         messages = [dict(role='system', content=packet['指令']),
                     dict(role='user', content=json.dumps(packet['规划'], ensure_ascii=False))]
@@ -129,7 +132,8 @@ def complete(item, packet, timeout):
     except (OSError, HTTPException, UnicodeError):
         raise ValueError('无法连接模型，请核对服务状态、地址和证书') from None
     try:
-        choice = json.loads(raw)['choices'][0]
+        result = json.loads(raw)
+        choice = result['choices'][0]
         text = choice['message']['content']
     except (LookupError, TypeError, ValueError, RecursionError):
         raise ValueError('请检查接口是否兼容 Chat Completions') from None
@@ -139,4 +143,9 @@ def complete(item, packet, timeout):
         raise ValueError('模型未返回正文，请检查模型 ID 和输出上限')
     if packet and packet['模式'] == '续写' and packet['正文'].rstrip().endswith(text.strip()):
         raise ValueError('模型只重复了原文，请调整写作要求后重试')
+    if usage is not None and isinstance(result.get('usage'), dict):
+        for key in ('prompt_tokens', 'completion_tokens'):
+            count = result['usage'].get(key)
+            if type(count) is int and 0 <= count < 2**53:
+                usage[key] = count
     return text

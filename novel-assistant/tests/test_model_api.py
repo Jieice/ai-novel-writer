@@ -1,5 +1,6 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -22,7 +23,7 @@ class ExampleModel(BaseHTTPRequestHandler):
         self.send_response(self.server.code)
         self.end_headers()
         reply = dict(message=dict(content=self.server.text), finish_reason=self.server.reason)
-        self.wfile.write(json.dumps(dict(choices=[reply])).encode())
+        self.wfile.write(json.dumps(dict(choices=[reply], usage=getattr(self.server, 'usage', None))).encode())
 
     def log_message(self, *args):
         pass
@@ -38,6 +39,9 @@ class ProfilesTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        env = patch.dict(os.environ, NOVEL_SLANG_DIR=folder.name)
+        env.start()
+        self.addCleanup(env.stop)
         self.book = Path(folder.name) / '渡口'
         init(self.book, '通用', '作者自定')
         db = patch.object(ai, 'profile_db', return_value=self.book.parent / 'profiles.db')
@@ -96,6 +100,80 @@ class ProfilesTest(unittest.TestCase):
                 self.assertIn(word, prompt)
             for word in ('密室', '隐藏身份', '老吴', '暗号', '金库', '玉佩'):
                 self.assertNotIn(word, prompt)
+
+    def team_request(self, perspective=''):
+        item = self.post('save_profile', profile=self.fields)['profiles'][0]
+        saved = self.post('save', n=1, revision=0, body='渡口停航。', facts={
+            '人物': {'阿禾': {'秘密': '藏在井里'}}, '认知': {'阿禾/停航': '知道'}})
+        data = dict(n=2, revision=0, body='阿禾转身。', model='本机', profileRevision=item['revision'],
+                    perspective=perspective, perspectiveRevision=saved['revision'], instruction='检查对白')
+        preview = self.post('team_preview', **data)
+        self.assertFalse(self.model.calls)
+        return dict(data, stamp=preview['stamp'], base=preview['base'])
+
+    def test_team_scopes_and_usage(self):
+        data = self.team_request()
+        notes = {}
+        self.model.usage = dict(prompt_tokens=23, completion_tokens=11, total_tokens=34)
+        for role in ('逻辑编辑', '文笔编辑', '读者', '总编'):
+            result = self.post('team_review', role=role, notes=notes, **data)
+            self.assertEqual(result['usage'], dict(prompt_tokens=23, completion_tokens=11))
+            messages = self.model.calls[-1][2]['messages']
+            self.assertIn(role, messages[0]['content'])
+            payload = json.loads(messages[1]['content'])
+            self.assertEqual(payload['正文'], data['body'])
+            self.assertEqual('藏在井里' in str(payload), role in ('逻辑编辑', '总编'))
+            self.assertEqual('本章文风' in payload, role == '文笔编辑')
+            if role == '总编':
+                self.assertEqual(payload['编辑意见'], notes)
+            else:
+                self.assertNotIn('编辑意见', payload)
+            notes[role] = result['text']
+        self.assertFalse((self.book / '正文卷/第2章.md').exists())
+
+    def test_team_perspective_and_invalid_usage(self):
+        data = self.team_request('阿禾')
+        self.model.usage = dict(prompt_tokens=True, completion_tokens=-1)
+        for role in ('逻辑编辑', '总编'):
+            reply = self.post('team_review', role=role, **data)
+            self.assertEqual(reply['usage'], {})
+            materials = str(self.model.calls[-1])
+            self.assertNotIn('藏在井里', materials)
+            self.assertIn('停航', materials)
+
+    def test_team_stale_and_invalid_requests_do_not_call_model(self):
+        data = dict(self.team_request(), role='总编')
+        for change in [dict(body='稿件已改'), dict(role='主笔'), dict(profileRevision='old'),
+                       dict(notes={'总编': '混入旧意见'}), dict(stamp='old'), dict(instruction='重点改变')]:
+            with self.assertRaises(HTTPError) as error:
+                self.post('team_review', **(data | change))
+            error.exception.close()
+        self.post('save', n=1, revision=data['base'], body='更改前文。', facts={})
+        with self.assertRaises(HTTPError) as error:
+            self.post('team_review', **data)
+        error.exception.close()
+        self.assertFalse(self.model.calls)
+
+    def test_team_plan_per_book_and_conflicts(self):
+        self.post('save_profile', profile=self.fields)
+        roles = dict.fromkeys(['主笔', '大纲', '记录员', '逻辑编辑', '文笔编辑', '读者', '总编'], '本机')
+        plan = dict(roles=roles, enabled=['读者'], rates={'本机': [2.5, 5]})
+        self.post('team_save', before={}, plan=plan)
+        self.assertEqual(self.post('load')['team'], plan)
+        for bad in [dict(rates={'本机': [False, 0]}), dict(enabled=['主笔']), dict(roles=roles | {'总编': '未知'})]:
+            with self.assertRaises(HTTPError) as error:
+                self.post('team_save', before=plan, plan=plan | bad)
+            error.exception.close()
+        with self.assertRaises(HTTPError) as error:
+            self.post('team_save', before={}, plan=plan)
+        error.exception.close()
+        self.url = self.start(create_server(self.book))
+        self.assertEqual(self.post('load')['team'], plan)
+        other = self.book.parent / '新书'
+        init(other, '通用', '作者自定')
+        self.url = self.start(create_server(other))
+        self.assertEqual(self.post('load')['team'], {})
+        self.assertFalse(self.model.calls)
 
     def test_changed_destination(self):
         item = self.post('save_profile', profile=self.fields)['profiles'][0]
