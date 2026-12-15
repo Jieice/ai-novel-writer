@@ -63,6 +63,85 @@ class ProfilesTest(unittest.TestCase):
     def write(self, rev):
         return self.post('write', n=1, body='未保存的草稿。', mode='续写', model='本机', profileRevision=rev)
 
+    def scenario(self, **fields):
+        rev = self.post('save_profile', profile=self.fields)['profiles'][0]['revision']
+        n = fields.get('n', 1)
+        options = dict(n=n, revision=0, line='主线')
+        cast = self.post('scenario_cast', **options)
+        data = dict(options, model='本机', profileRevision=rev, base=cast['base'])
+        data.update(fields)
+        return data, cast
+
+    def test_scenario_isolates_actor_from_other_routes_and_timelines(self):
+        self.post('save', n=1, revision=0, body='绝密正文。', facts={
+            '人物': {'林风（甲）': {'性格': '耐心', '秘密': '旧日真相'}, '林风（乙）': {'身份': '船长'}},
+            '别名': {'小林': '林风（甲）'}, '关系': {'林风（甲）/林风（乙）': '隐秘血缘'},
+            '认知': {'小林/潮汐': '知道', '林风（甲）/暗号': '怀疑', '林风（乙）/真凶': '知道'}})
+        self.post('save', n=2, revision=0, body='另一条线。', facts={'故事线': '支线',
+                  '认知': {'小林/黑船': '知道'}, '人物': {'林风（甲）': {'生死': '死亡'}}})
+        data, cast = self.scenario(n=3, mode='人物模拟', actor='林风（甲）', observed='汽笛响了',
+                                   goal='护送乘客', event='作者真相', excerpt='另一条路线')
+        self.assertEqual(cast['cast']['林风（甲）']['trait'], '耐心')
+        self.assertEqual(len(cast['cast']['林风（甲）']['links']), 1)
+        preview = self.post('scenario_preview', **data)
+        self.assertEqual(preview['materials'], dict(人物='林风', 已知事项=['潮汐'], 眼前见闻='汽笛响了',
+                         自身目标='护送乘客', 性格='', 已知关系=''))
+        self.assertFalse(self.model.calls)
+        reply = dict(行动='看向渡口', 动机='保护乘客', 对白='请等一下', 未知='未见来船')
+        self.model.text = json.dumps(reply)
+        self.assertEqual(self.post('scenario_run', stamp=preview['stamp'], **data)['result'], reply)
+        self.assertEqual(json.loads(self.model.calls[0][2]['messages'][1]['content']), preview['materials'])
+        for update in (dict(actor='林风'), dict(line='支线'), dict(actor='未知人物'),
+                       dict(narration='回忆'), dict(narration='穿越')):
+            with self.assertRaises(HTTPError) as error:
+                self.post('scenario_preview', **dict(data, **update))
+            error.exception.close()
+        self.assertEqual(len(self.model.calls), 1)
+        self.assertFalse(self.post('load', n=3)['body'])
+
+    def test_scenario_three_routes_and_invalid_output(self):
+        data, _ = self.scenario(mode='剧情推演', event='只剩一张票', body='未选正文', actor='小林')
+        preview = self.post('scenario_preview', **data)
+        self.assertEqual(preview['materials'], dict(困境='只剩一张票', 限制='', 参考选段=''))
+        routes = [dict(选择=s, 结果='短期', 代价='损失', 后续='转机', 表象='挥手') for s in ('登船', '送票', '退票')]
+        self.model.text = '```json\n' + json.dumps(routes) + '\n```'
+        result = self.post('scenario_run', stamp=preview['stamp'], **data)
+        self.assertEqual(result['result'], routes)
+        for invalid in ('坏格式', json.dumps(routes[:2]), json.dumps(routes[:1]*3), '[{}, {}, {}]'):
+            self.model.text = invalid
+            with self.assertRaises(HTTPError) as error:
+                self.post('scenario_run', stamp=preview['stamp'], **data)
+            error.exception.close()
+        self.assertFalse(self.post('materials', n=1)['rows'])
+        self.assertFalse(self.post('load')['chapters'])
+
+    def test_scenario_local_command(self):
+        import scenarios
+        script = self.book.parent / 'simulate.py'
+        script.write_text("import json,sys\npacket=json.load(sys.stdin)\n"
+                          "assert packet['模式']=='人物模拟' and '正文' not in packet\n"
+                          "print(json.dumps(dict(行动='离开',动机='赶船',对白='再见',未知='船期')))\n", encoding='utf8')
+        models = {'推演': [sys.executable, '-X', 'utf8', str(script)]}
+        data = dict(n=1, revision=0, base=0, line='主线', mode='人物模拟', custom='旅客',
+                    observed='码头响起汽笛', model='推演')
+        preview = scenarios.simulate(self.book, dict(data, op='scenario_preview'), models, 10)
+        request = dict(data, op='scenario_run', stamp=preview['stamp'])
+        self.assertEqual(scenarios.simulate(self.book, request, models, 10)['result']['动机'], '赶船')
+
+    def test_scenario_preview_invalidated_before_call(self):
+        data, _ = self.scenario(mode='人物模拟', actor='', custom='陌生人', observed='下雨了')
+        preview = self.post('scenario_preview', **data)
+        self.assertEqual(preview['materials']['已知事项'], [])
+        for change in (dict(observed='雨停了'), dict(profileRevision='old'), dict(line='支线')):
+            with self.assertRaises(HTTPError) as error:
+                self.post('scenario_run', stamp=preview['stamp'], **dict(data, **change))
+            error.exception.close()
+        self.post('save', n=1, revision=0, body='一封新信。', facts={})
+        with self.assertRaises(HTTPError) as error:
+            self.post('scenario_run', stamp=preview['stamp'], **data)
+        error.exception.close()
+        self.assertFalse(self.model.calls)
+
     def test_preview_and_restart(self):
         self.post('test_profile', profile=self.fields)
         self.assertNotIn('草稿', str(self.model.calls))

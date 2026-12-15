@@ -195,7 +195,7 @@ def self_test(window):
             app.start(book, new)
             try:
                 for asset in ('', 'app.js', 'world.js', 'recorder.js', 'drafts.js', 'outline.js', 'relations.js', 'team.js',
-                              'notebook.js', 'insights.js', 'style.css'):
+                              'notebook.js', 'insights.js', 'scenarios.js', 'style.css'):
                     with client.open(app.url + asset, timeout=10) as result:
                         if not result.read():
                             raise ValueError(asset)

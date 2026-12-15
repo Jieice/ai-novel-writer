@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script><script src="/drafts.js" defer></script><script src="/outline.js" defer></script><script src="/relations.js" defer></script><script src="/team.js" defer></script><script src="/notebook.js" defer></script><script src="/insights.js" defer></script></head>
+<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script><script src="/drafts.js" defer></script><script src="/outline.js" defer></script><script src="/relations.js" defer></script><script src="/team.js" defer></script><script src="/notebook.js" defer></script><script src="/insights.js" defer></script><script src="/scenarios.js" defer></script></head>
 <body>
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
 <select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select>
 <button id="drafts">草稿箱</button><button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
-<main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><button id="open-outline">大纲规划</button><button id="volumes">整理分卷</button><div class="book-actions"><button id="open-materials">素材库</button><button id="open-daily">写作统计</button><button id="open-quality">全书分析</button><button id="open-reviews">审稿历史</button></div><div id="list"></div></nav>
+<main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div class="plan-actions"><button id="open-outline">大纲规划</button><button id="open-scenario">剧情推演</button></div><button id="volumes">整理分卷</button><div class="book-actions"><button id="open-materials">素材库</button><button id="open-daily">写作统计</button><button id="open-quality">全书分析</button><button id="open-reviews">审稿历史</button></div><div id="list"></div></nav>
 <article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="focus-mode">专注写作</button><button id="open-team">协作审稿</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
 <div id="focus-bar" hidden><span id="goal-count"></span><button id="open-layout">排版与目标</button></div>
 <section id="era-report" aria-live="polite" hidden></section>
@@ -35,6 +35,27 @@
 <h2>故事进度</h2><button id="open-chronology">查看故事时间轴</button>
 <h2>人物关系</h2><button id="open-relations">查看关系图</button><div id="graph"></div><h2>伏笔时间线</h2><div id="timeline"></div>
 <h2>历史版本</h2><div id="versions"></div></aside></main>
+<dialog id="scenario-panel" class="book-panel" aria-labelledby="scenario-title">
+<div class="style-head"><h2 id="scenario-title">剧情推演</h2><span id="scenario-scope"></span><button id="scenario-close">关闭</button></div>
+<div class="book-row"><button id="scenario-plan">比较三条路线</button><button id="scenario-act">模拟人物反应</button><label>推演模型 <select id="scenario-model"></select></label></div>
+<section id="scenario-author">
+<label>故事困境<textarea rows="3" id="scenario-event" placeholder="阿禾发现师父伪造了船票。离开船只剩十分钟，她要怎么做？"></textarea></label>
+<label>必须保留的条件<textarea rows="2" id="scenario-constraint" placeholder="例如，不能让师父知道她已经发现了真相"></textarea></label>
+<label class="scope" id="scenario-excerpt-label"><input type="checkbox" id="scenario-excerpt"> 附上打开窗口时选中的正文</label>
+</section>
+<section id="scenario-person" hidden>
+<div class="book-row"><label>人物 <select id="scenario-actor"></select></label><input id="scenario-custom" aria-label="假设人物称呼" placeholder="假设人物称呼"></div>
+<p id="scenario-known"></p>
+<label>眼前见闻<textarea id="scenario-observed" rows="2" placeholder="只填这个人能看到或听到的事，删去旁人内心和未揭露的真相"></textarea></label>
+<div class="scenario-pair"><label>性格<textarea rows="2" id="scenario-trait"></textarea></label><label>自身目标与利益<textarea rows="2" id="scenario-goal" placeholder="例如，保住渡口的工作"></textarea></label></div>
+<label>人物自己知道的关系<textarea id="scenario-links" rows="2" placeholder="只填当事人已经知道的关系"></textarea></label>
+<details id="scenario-records"><summary>从档案选入性格或关系</summary><p>档案可能包含作者隐情，点击带入后请核对并删去不该知道的内容。</p><div id="scenario-options"></div></details>
+</section>
+<p id="scenario-destination"></p><pre id="scenario-preview" hidden></pre>
+<div class="book-row"><button id="scenario-check">核对发送内容</button><button id="scenario-run" class="primary" hidden>确认发送一次</button><span id="scenario-info" role="status"></span></div>
+<div id="scenario-results" class="scenario-cards"></div>
+<p>结果仅作假设。点「存为素材」可留在本书，随书备份。刷新页面前请保存需要的内容。</p>
+</dialog>
 <dialog id="materials-panel" class="book-panel" aria-label="创作素材库">
 <div class="style-head"><h2>创作素材库</h2><span id="material-count"></span><button id="material-close">关闭</button></div>
 <div class="book-grid"><section><div class="book-row"><input id="material-query" type="search" placeholder="查找标题、标签或内容" aria-label="查找素材"><select id="material-filter" aria-label="筛选分类"><option value="">全部分类</option></select></div>

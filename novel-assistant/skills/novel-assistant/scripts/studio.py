@@ -17,6 +17,7 @@ import recorder
 import team
 import recall
 import outline
+import scenarios
 import drafts
 import book_notebook
 import book_metrics
@@ -336,6 +337,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
                   '/relations.js': ('relations.js', 'text/javascript'),
+                  '/scenarios.js': ('scenarios.js', 'text/javascript'),
                   '/outline.js': ('outline.js', 'text/javascript'),
                   '/drafts.js': ('drafts.js', 'text/javascript'),
                   '/recorder.js': ('recorder.js', 'text/javascript'),
@@ -359,11 +361,15 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > 8 * 1024 * 1024:
                 return self.send_error(413)
             data = json.loads(self.rfile.read(length), object_pairs_hook=identity.unique)
-            if data.get('op') in ('team_save', 'team_preview', 'team_review', 'write', 'outline_generate',
+            if data.get('op') in ('scenario_cast', 'scenario_preview', 'scenario_run',
+                                  'team_save', 'team_preview', 'team_review', 'write', 'outline_generate',
                                    'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
                     return self.reply(dict(error='已有模型任务正在运行'), status=409)
                 try:
+                    if data['op'] in ('scenario_cast', 'scenario_preview', 'scenario_run'):
+                        return self.reply(scenarios.simulate(self.server.root, data, self.server.models,
+                                                             self.server.write_timeout))
                     if data['op'] == 'team_save':
                         return self.reply(team.save(self.server.root, data, self.server.models))
                     if data['op'] in ('team_preview', 'team_review'):
