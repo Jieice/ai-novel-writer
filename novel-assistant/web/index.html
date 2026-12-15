@@ -1,12 +1,13 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script><script src="/drafts.js" defer></script><script src="/outline.js" defer></script><script src="/relations.js" defer></script><script src="/team.js" defer></script></head>
+<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script><script src="/drafts.js" defer></script><script src="/outline.js" defer></script><script src="/relations.js" defer></script><script src="/team.js" defer></script><script src="/notebook.js" defer></script><script src="/insights.js" defer></script></head>
 <body>
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
 <select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select>
 <button id="drafts">草稿箱</button><button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
-<main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><button id="open-outline">大纲规划</button><button id="volumes">整理分卷</button><div id="list"></div></nav>
-<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="open-team">协作审稿</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
+<main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><button id="open-outline">大纲规划</button><button id="volumes">整理分卷</button><div class="book-actions"><button id="open-materials">素材库</button><button id="open-daily">写作统计</button><button id="open-quality">全书分析</button><button id="open-reviews">审稿历史</button></div><div id="list"></div></nav>
+<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="focus-mode">专注写作</button><button id="open-team">协作审稿</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
+<div id="focus-bar" hidden><span id="goal-count"></span><button id="open-layout">排版与目标</button></div>
 <section id="era-report" aria-live="polite" hidden></section>
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
 <section id="writer" hidden><h2>AI 生成预览</h2><div class="writer-controls">
@@ -20,6 +21,7 @@
 <div id="view-scope" hidden><details id="known"><summary id="known-title"></summary><div id="known-list"></div></details>
 <p>仅附上此人章前已知的事项。本章全文、写作要求和选用的口吻仍会发送。提取记忆单独进行。</p></div>
 <label class="scope"><input id="auto-record" type="checkbox"> 本章保存后提取一次记忆，待我确认<span id="auto-target"></span></label>
+<div id="material-attachment" hidden><label>本章参考素材，生成时随写作要求发送<textarea id="material-context" rows="3"></textarea></label><button id="material-clear">移除参考素材</button></div>
 <p id="style-state" hidden></p><p id="destination"></p><p id="write-status" role="status">生成内容只进入预览，采纳后仍需手动保存。</p>
 <textarea id="preview" aria-label="生成内容预览" rows="4" readonly placeholder="生成内容会显示在这里，不会自动修改正文。"></textarea></section>
 <div id="notice" role="alert"></div></article>
@@ -33,6 +35,34 @@
 <h2>故事进度</h2><button id="open-chronology">查看故事时间轴</button>
 <h2>人物关系</h2><button id="open-relations">查看关系图</button><div id="graph"></div><h2>伏笔时间线</h2><div id="timeline"></div>
 <h2>历史版本</h2><div id="versions"></div></aside></main>
+<dialog id="materials-panel" class="book-panel" aria-label="创作素材库">
+<div class="style-head"><h2>创作素材库</h2><span id="material-count"></span><button id="material-close">关闭</button></div>
+<div class="book-grid"><section><div class="book-row"><input id="material-query" type="search" placeholder="查找标题、标签或内容" aria-label="查找素材"><select id="material-filter" aria-label="筛选分类"><option value="">全部分类</option></select></div>
+<label class="scope"><input id="material-related" type="checkbox"> 只看与本章相关的素材</label><div id="material-list" class="book-list"></div></section>
+<section><div class="book-row"><select id="material-kind" aria-label="素材分类"><option>灵感</option><option>对白</option><option>场景</option><option>人物</option><option>年代</option><option>其他</option></select><input id="material-title" aria-label="素材标题" placeholder="素材标题"><button id="material-new">新建</button></div>
+<input id="material-tags" aria-label="标签" placeholder="人物、年代、地点等标签"><textarea id="material-content" rows="7" aria-label="素材内容" placeholder="写下灵感，也可先选中正文再打开素材库"></textarea>
+<div class="book-row"><button id="material-delete" hidden>删除</button><button id="material-use">插入光标后</button><button id="material-prompt">加入写作要求</button><button class="primary" id="material-save">保存素材</button></div>
+<p>素材随本书备份。加入正文或写作要求的内容会在生成时发给所选模型。</p><p id="material-info" role="status"></p></section></div></dialog>
+<dialog id="reviews-panel" class="book-panel" aria-label="审稿历史">
+<div class="style-head"><h2>审稿历史</h2><span id="reviews-heading"></span><button id="reviews-close">关闭</button></div>
+<div class="book-grid"><section><label class="scope"><input type="checkbox" id="reviews-pending"> 只看待处理</label><div id="reviews-list" class="book-list"></div></section>
+<section><p id="reviews-info" role="status"></p><div id="reviews-detail"></div></section></div>
+<div id="reviews-compare" hidden><div class="compare"><section class="past"><strong>审稿时</strong><pre id="review-old"></pre></section><section class="present"><strong>当前正文</strong><pre id="review-now"></pre></section></div></div></dialog>
+<dialog id="layout-panel" class="book-panel" aria-label="排版与目标">
+<div class="style-head"><h2>排版与目标</h2><span>仅此作品</span><button id="layout-close">关闭</button></div>
+<div class="book-row"><label>字体 <select id="layout-font"><option>宋体</option><option>黑体</option><option>楷体</option></select></label><label>字号 <select id="layout-size"><option>16</option><option selected>19</option><option>22</option><option>25</option></select></label><label>行距 <select id="layout-spacing"><option>1.6</option><option selected>2</option><option>2.4</option></select></label></div>
+<label class="scope"><input id="layout-center" type="checkbox"> 打字机滚动，输入时让当前行靠近屏幕中央</label>
+<div class="book-row"><label>本章目标<input id="layout-goal" type="number" min="0" placeholder="汉字数"></label><label>全书目标<input id="layout-target" type="number" min="0" placeholder="用于估算完结日期"></label></div>
+<p>本章目标适用于每一章。留空或填 0 可取消目标。</p><p id="layout-info" role="status"></p><button class="primary" id="layout-save">保存设置</button></dialog>
+<dialog id="daily-panel" class="book-panel" aria-label="写作统计">
+<div class="style-head"><h2>写作统计</h2><span>本机日期 · 正式版本</span><button id="daily-goals">设置目标</button><button id="daily-close">关闭</button></div>
+<div class="book-metrics" id="daily-numbers"></div><p id="daily-estimate"></p><h2>近七天净增</h2><div id="daily-bars"></div>
+<div class="book-row"><button id="month-prev">上个月</button><strong id="month-name"></strong><button id="month-next">下个月</button><button id="month-today">本月</button></div><div id="day-grid"></div>
+<p>按同章相邻版本的汉字数差值计算，含首次导入和恢复。负数表示删减，空白日期没有保存记录。</p></dialog>
+<dialog id="quality-panel" class="book-panel" aria-label="全书分析">
+<div class="style-head"><h2>全书分析</h2><span>含后文 · 仅已保存章节</span><button id="quality-close">关闭</button></div>
+<div class="book-metrics" id="quality-numbers"></div><div class="book-row" id="quality-tabs"><button>叙事节奏</button><button>人物提及</button><button>伏笔回收</button><input id="quality-query" type="search" placeholder="查找本页记录" aria-label="筛选分析结果"></div>
+<p id="quality-help"></p><div id="quality-results" class="book-list"></div></dialog>
 <dialog id="compare-panel" aria-labelledby="compare-heading">
 <h2 id="compare-heading">版本对照</h2>
 <div class="compare">
@@ -108,7 +138,7 @@
 <p id="team-scope"></p><details id="team-material"><summary>核对本轮章前记忆</summary><pre id="team-memory"></pre></details>
 <div id="team-results"></div><p id="team-usage"></p>
 <div class="world-footer"><div id="team-info" role="status"></div><div class="voice-row">
-<button id="team-save">保存本书分工</button><button id="team-export" hidden>下载意见</button><button id="team-stop" hidden>本次完成后停止</button><button id="team-retry" hidden>继续未完成项</button><button class="primary" id="team-run">开始审稿</button></div></div></dialog>
+<button id="team-save">保存本书分工</button><button id="team-store" hidden>保存本轮意见</button><button id="team-export" hidden>下载意见</button><button id="team-stop" hidden>本次完成后停止</button><button id="team-retry" hidden>继续未完成项</button><button class="primary" id="team-run">开始审稿</button></div></div></dialog>
 <dialog id="memory-panel" aria-labelledby="memory-title">
 <div class="style-head"><h2 id="memory-title">写前记忆</h2><button id="memory-close">关闭</button></div>
 <p id="memory-scope"></p><strong id="memory-total"></strong><p id="memory-limit"></p>
@@ -195,7 +225,7 @@
 <div class="pack-controls"><button id="batch-start">整理候选</button><button id="batch-stop" hidden>停止后续查询</button><button id="batch-save">存入勾选项</button></div><p id="batch-status" role="status"></p><div id="batch-results"></div></details>
 <div id="era-choices"></div><p>可直接手填或点选上面的记录。核实地区、平台和事件后保存。本书采集优先，同一名称只保留一条。</p>
 <form id="era-form"><label>正文匹配名称<input id="era-term" required maxlength="60" placeholder="例如，微信红包"></label><label>公元年份<input id="era-date" type="number" required min="1" max="9999"></label><label>事件<input id="era-event" required maxlength="24" placeholder="发布、上线、首播等"></label><label>出处<input id="era-source" required maxlength="320" placeholder="资料名称或网址"></label>
-<label>查阅笔记（选填）<input id="era-note" maxlength="320" placeholder="填后仅供查阅，不作年代判断"></label><button class="primary">存入本书采集</button></form>
+<label>查阅笔记（选填）<input id="era-note" maxlength="320" placeholder="填后仅供查阅，不作年代判断"></label><button type="button" id="era-collect">存为素材</button><button class="primary">存入本书采集</button></form>
 <div id="era-info" role="status"></div>
 </dialog>
 </body></html>

@@ -132,6 +132,7 @@
     const list = el('team-results')
     list.replaceChildren()
     el('team-export').hidden = !round || !Object.keys(round.notes).length
+    el('team-store').hidden = el('team-export').hidden || round.saved === Object.keys(round.notes).length
     el('team-retry').hidden = !round || round.roles.every(r => round.notes[r])
     put('team-usage','')
     if (!round) return
@@ -172,7 +173,7 @@
     if (!resume) {
       if (round && !confirm('重新开始会替换已有意见并再次调用勾选的模型，继续吗？')) return
       round = {signature,n:chapter,stamp,roles,models:settings.roles,rates:settings.rates,
-        view:data.perspective,line:data.storyline,body:data.body,rev:page.revision,before:page.perspectiveRevision,
+        view:data.perspective,line:data.storyline,focus:data.instruction,body:data.body,rev:page.revision,before:page.perspectiveRevision,
         notes:{},errors:{},usage:{},attempts:0}
     }
     const stop = el('team-stop')
@@ -199,12 +200,21 @@
       stop.hidden = true
       draw()
     }
-    info(el('team-retry').hidden ? '审稿完成。意见仅在当前页面保留，请按需下载。' :
+    info(el('team-retry').hidden ? '审稿完成。请按需保存本轮意见或下载，未保存的意见仅在当前页面保留。' :
       '已保留成功的意见，可继续未完成项。总编等待其他角色全部完成后再汇总。')
   }
   el('team-run').onclick = () => action(() => review(false))
   el('team-retry').onclick = () => action(() => review(true))
   el('team-stop').onclick = () => {stopped = true; info('当前请求结束后停止。')}
+  el('team-store').onclick = () => action(async () => {
+    const {notes,models,view,line,body,focus} = round
+    if (!confirm('将审稿时的正文（含草稿）和已有意见存入本书审稿历史，随作品备份，继续吗？')) return
+    const entries = Object.fromEntries(Object.entries(notes).map(([role,opinion]) => [role,{model:models[role],opinion}]))
+    await api('review_store',{view,line,body,focus,notes:entries})
+    round.saved = Object.keys(notes).length
+    draw()
+    info('已保存，可在左侧「审稿历史」中对照改动并标记处理结果。')
+  })
   el('team-export').onclick = () => {
     const text = ['第' + chapter + '章 · 审稿意见',el('team-results').innerText,el('team-usage').textContent].join('\n\n')
     const link = node('a','')

@@ -18,6 +18,8 @@ import team
 import recall
 import outline
 import drafts
+import book_notebook
+import book_metrics
 import memory as m
 import model_api as ai
 import slang
@@ -195,6 +197,12 @@ def dispatch(root, data, models=None):
         return result
     if isinstance(op, str) and op.startswith('era_'):
         return era_audit.manage(root, data)
+    if op in book_notebook.ACTIONS:
+        return book_notebook.manage(root, data)
+    if op == 'daily':
+        return book_metrics.daily(root)
+    if op == 'quality':
+        return book_metrics.quality(root)
     if op == 'memory_preview':
         _, packet = prepare_write(root, data, models or {})
         return recall.usage(packet['写前记忆'], data.get('budget', recall.DEFAULT))
@@ -331,6 +339,8 @@ class Handler(BaseHTTPRequestHandler):
                   '/outline.js': ('outline.js', 'text/javascript'),
                   '/drafts.js': ('drafts.js', 'text/javascript'),
                   '/recorder.js': ('recorder.js', 'text/javascript'),
+                  '/notebook.js': ('notebook.js', 'text/javascript'),
+                  '/insights.js': ('insights.js', 'text/javascript'),
                   '/team.js': ('team.js', 'text/javascript'),
                   '/world.js': ('world.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         if self.path not in assets:

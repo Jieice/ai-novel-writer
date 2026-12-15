@@ -51,7 +51,9 @@ async function run(action, writing = false) {
   }
 }
 function count() {
-  put('count', (el('body').value.match(/[一-龥]/g) || []).length + ' 字')
+  const size = (el('body').value.match(/[一-龥]/g) || []).length
+  put('count', size + ' 字')
+  document.dispatchEvent(new CustomEvent('chapter-count',{detail:size}))
 }
 let profiles = []
 const selectedProfile = name => profiles.find(p => p.name === name)
@@ -272,7 +274,12 @@ function filterTerms() {
         put('style-info',library.notice)
       })
     }
-    row.append(label,edit)
+    const collect = node('button','存为素材')
+    collect.onclick = () => collectMaterial('年代',term.title,term.periods || '',
+      [term.title,term.summary,term.periods].filter(Boolean).join('\n'))
+    const actions = node('div','')
+    actions.append(edit,collect)
+    row.append(label,actions)
     list.append(row)
   }
   if (!library.terms.length) put('term-list',library.year ? '本年暂无匹配。可查看其他年份，核对后再改流行期。' : '本地暂无匹配，试试别的说法。')
@@ -491,7 +498,7 @@ theme.onchange = () => {
   run(async () => { await api('theme', {theme:theme.value}) })
 }
 // 逐行比对，保留共同的开头和结尾，避免反复扫描长章。
-function markChanges(left, right) {
+function markChanges(left, right, oldId='old', newId='current') {
   const a = left.split('\n'), b = right.split('\n')
   const old = document.createDocumentFragment(), current = document.createDocumentFragment()
   let endA = a.length, endB = b.length
@@ -518,8 +525,8 @@ function markChanges(left, right) {
   const tail = a.slice(endA).join('\n')
   old.append((endA && endA<a.length ? '\n' : '') + tail)
   current.append((endB && endB<b.length ? '\n' : '') + tail)
-  el('old').replaceChildren(old)
-  el('current').replaceChildren(current)
+  el(oldId).replaceChildren(old)
+  el(newId).replaceChildren(current)
 }
 function compareText(body, summary, facts) {
   return [body, summary && '摘要 · ' + summary, facts && facts !== '{}' && '事实记录\n' + facts].filter(Boolean).join('\n\n')
@@ -600,7 +607,11 @@ el('volume-save').onclick = () => run(async () => {
 function render(data) {
   if (!page) setTheme(data.theme)
   clearEra()
-  if (page?.number !== data.number) style = null
+  if (page?.number !== data.number) {
+    style = null
+    el('material-context').value = ''
+    el('material-attachment').hidden = true
+  }
   el('auto-record').checked = false
   resetSearch()
   el('whole').checked = false
@@ -763,7 +774,7 @@ async function writeChapter(previewOnly, memoryHash) {
   }
   const request = {storyline, place:draft.地点 ?? '', budget:Number(el('memory-budget').value), perspective:viewpoint.value, perspectiveRevision:page.perspectiveRevision,
     style, n:page.number, model:el('model').value, mode,
-    profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:el('instruction').value}
+    profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:[el('instruction').value,el('material-context').value && '参考素材（仅作参考）\n' + el('material-context').value].filter(Boolean).join('\n')}
   if (mode === '润色') {
     request.polish = el('polish').value
     request.selectionStart = Array.from(body.slice(0, start)).length
