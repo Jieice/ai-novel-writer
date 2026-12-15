@@ -4,8 +4,10 @@ from hashlib import sha256
 import json
 
 import era_audit
+import identity
 import lexicon
 import memory
+import recall
 import world
 
 
@@ -48,6 +50,7 @@ def shared_storyline_findings(timeline):
                              for line, (chapter, value) in entries.items())
         sources = [(line, chapter, value) for line, (chapter, value) in entries.items()]
         findings.append(dict(id=finding_identity(group, key, sources), review=None,
+                             group=group, key=key, sources=sources,
                              chapter=max(chapter for chapter, _ in entries.values()), kind='故事线',
                              conflict=False, message=f'{group}「{short_label(key)}」跨线记录不同，{detail}。'
                              '这类事实目前全书共用，请核对是否应使用不同标记。'))
@@ -62,6 +65,8 @@ def shared_storyline_findings(timeline):
         sources = [(line, chapter, balance, transactions)
                    for line, balance, chapter, transactions in entries]
         findings.append(dict(id=finding_identity('收支', key, sources), review=None,
+                             group='收支', key=key, sources=[(line, n, delta) for line, _, _, changes in entries
+                                                          for n, delta in changes],
                              chapter=max(chapter for _, _, chapter, _ in entries), kind='故事线',
                              conflict=False, message=f'收支「{short_label(key)}」在多条故事线都有记录，{detail}。'
                              '余额目前全书合并累计，请核对是否应按故事线分别登记。'))
@@ -146,3 +151,104 @@ def audit(root):
     return dict(chapters=len(rows), dated=checked, recorded=sum(len(row) > 1 for row in rows),
                 storylines=len({row.get('故事线', '主线').strip() or '主线' for row in rows}),
                 findings=findings)
+
+
+def repair_preview(root, n, data):
+    """只返回单章事实草稿，不提交跨章改动。"""
+    with memory.database(root) as db:
+        rows = memory.overview(db)['timeline']
+        item = next((r for r in shared_storyline_findings(rows) if r['id'] == data.get('reviewId')), None)
+        if not item or not any(src == n for _, src, _ in item['sources']):
+            raise ValueError('来源已变化，请重新审查')
+        row = db.execute('SELECT id,facts FROM current WHERE n=?', (n,)).fetchone()
+    facts = json.loads(row['facts'])
+    group, key = item['group'], item['key']
+    if group.startswith('人物资料/'):
+        target, field = facts['人物'][key], group.split('/')[1]
+    else:
+        target, field = facts[group], key
+    old = target[field]
+    value = data.get('value')
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError('请填写修正值')
+    if type(old) is int:
+        try:
+            value = int(value)
+        except ValueError:
+            raise ValueError('期限或单笔收支须填写整数') from None
+    target[field] = value
+    memory.validate(facts)
+    return dict(revision=row['id'], facts=facts, old=old, value=value)
+
+
+def fact_keys(facts):
+    keys = {}
+    for group, entries in facts.items():
+        if isinstance(entries, dict):
+            for key, value in entries.items():
+                keys[group, key] = value
+        elif group == '长篇记忆':
+            for entry in entries:
+                keys[group, entry['范围'] + '/' + entry['名称']] = entry
+        else:
+            keys[group, ''] = entries
+    return keys
+
+
+def impact(root, n, data):
+    body, facts, query = data['body'], data['facts'], data.get('query', '')
+    if not isinstance(body, str) or not isinstance(query, str) or type(data.get('revision')) is not int:
+        raise ValueError('请检查正文和关键词')
+    memory.validate(facts)
+    with memory.database(root) as db:
+        versions = db.execute('SELECT id,body,facts FROM versions WHERE n=? ORDER BY id DESC LIMIT 2', (n,)).fetchall()
+        if not versions or versions[0]['id'] != data.get('revision'):
+            raise ValueError('请先保存新章或重新载入当前版本')
+        draft = body != versions[0]['body'] or facts != json.loads(versions[0]['facts'])
+        if not draft and len(versions) < 2 and not query.strip():
+            raise ValueError('本章只有一版，修改后可比较，或填写关键词查后文')
+        old = versions[0] if draft else versions[-1]
+        rows = [dict(r) for r in db.execute('SELECT n,facts FROM current ORDER BY n')]
+        parts = memory.volumes(db)
+        later = db.execute('SELECT n,body FROM current WHERE n>? ORDER BY n', (n,)).fetchall()
+
+    def replay(encoded):
+        result = memory.replay((dict(n=n, facts=encoded) if r['n'] == n else r for r in rows), volumes=parts)
+        return {(r['chapter'], r['kind'], r['message']) for r in result['findings'] if r['chapter'] > n}
+
+    before, after = fact_keys(json.loads(old['facts'])), fact_keys(facts)
+    changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+    reasons = {}
+    if changed:
+        for chapter, kind, message in sorted(replay(json.dumps(facts)) - replay(old['facts'])):
+            reasons.setdefault(chapter, []).append(f'新增提示 · {kind} · {message}')
+    terms = set(query.split())
+    for group, key in changed:
+        if key:
+            terms.add(identity.base(key.rsplit('/', 1)[-1]))
+        if group == '地点':
+            terms.update(x for x in (before.get((group,key)), after.get((group,key))) if x)
+    terms.discard('')
+    ordered = sorted(terms, key=lambda t: (-len(t), t))
+    # 只在改动部分与后文重复出现的字词上提示，不能据此判定冲突。
+    pairs = recall.pairs(old['body']) ^ recall.pairs(body) if body != old['body'] else set()
+    groups = {'前提': '状态', '知情前提': '认知', '规则前提': '规则', '期限': '伏笔'}
+    changed_keys = {(groups.get(g,g), k) for g,k in changed if k}
+    hits = []
+    for row, saved in zip((r for r in rows if r['n'] > n), later):
+        chapter, text = row['n'], saved['body']
+        notes = reasons.get(chapter, [])
+        following = json.loads(row['facts'])
+        for group, key in fact_keys(following):
+            if (groups.get(group,group), key) in changed_keys:
+                notes.append(f'关联记录 · {group} · {key}')
+        match = next((t for t in ordered if t in text), '')
+        if not match and pairs:
+            match = next((text[i:i+2] for i in range(len(text)-1) if text[i:i+2] in pairs), '')
+        if match:
+            pos = text.index(match)
+            notes.append(f'原文提及「{short_label(match)}」 · ' + text[max(0,pos-20):pos+40])
+        if notes:
+            hits.append(dict(chapter=chapter, line=following.get('故事线','主线'), reasons=notes, title=match))
+    hits.sort(key=lambda hit: not hit['reasons'][0].startswith('新增提示'))
+    return dict(base=old['id'], draft=draft, scanned=len(later), hits=hits)

@@ -911,7 +911,19 @@ el('save').onclick = () => run(async () => {
   }
   const auto = el('auto-record').checked && page.models.length
   const model = roleModel('记录员')
+  const previous = page.revision
   await saveDraftVersion('save', {body:el('body').value, facts})
+  if (previous && previous !== page.revision && page.chapters.at(-1)?.n > page.number) {
+    const saved = page
+    api('impact',{body:saved.body,facts:saved.facts}).then(report => {
+      if (page !== saved || dirty || !report.hits.length) return
+      const link = node('button','查看改稿影响 · 后文 ' + report.hits.length + ' 章待核对')
+      link.onclick = () => el('open-impact').click()
+      el('notice').append(link)
+    }).catch(() => {
+      if (page === saved && !dirty) el('notice').append(' 已保存，后文分析未完成，可点击改稿影响重试。')
+    })
+  }
   if (auto && !model) return put('notice','已保存正文。记录员配置已失效，请重新分配。')
   if (auto) {
     openRecorder(model)

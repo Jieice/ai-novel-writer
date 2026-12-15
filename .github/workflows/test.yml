@@ -2,6 +2,7 @@ name: Python tests
 on:
   push:
     branches: [main]
+    tags: ['v*.*.*']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -24,3 +25,37 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s novel-assistant/tests -v
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.10'
+      - name: 核对版本和发布说明
+        run: |
+          $version = (Get-Content novel-assistant/.claude-plugin/plugin.json -Raw | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or "v$version" -cne $env:GITHUB_REF_NAME) { throw '版本与标签不一致' }
+          if (!(Test-Path -LiteralPath "docs/releases/v$version.md")) { throw '缺少发布说明' }
+      - run: python novel-assistant/build_skill.py
+      - run: python -m pip install pyinstaller==6.19.0
+      - run: python novel-assistant/build_windows.py
+      - name: 发布五个附件
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $notes = "docs/releases/$tag.md"
+          $title = Get-Content $notes -TotalCount 1
+          $assets = @("dist/ai-novel-writer-$tag-windows-x64.zip", "dist/ai-novel-writer-$tag-windows-x64.sha256",
+                      'dist/novel-assistant-skill.zip', 'novel-assistant/era-packs/era-culture.json', 'novel-assistant/era-packs/era-life.json')
+          gh release create $tag @assets --verify-tag --title "$tag $title" --notes-file $notes

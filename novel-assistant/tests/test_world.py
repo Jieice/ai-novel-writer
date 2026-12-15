@@ -33,6 +33,52 @@ class WorldTest(unittest.TestCase):
     def save(self, n, facts, body='潮水退了。'):
         return self.call('save', n, revision=0, facts=facts, body=body)
 
+    def test_impact_versions_and_draft(self):
+        first = self.save(1, {'规则': {'城门': '打开'}}, '捡到宝剑。')
+        self.save(2, {}, '他拔出宝剑。')
+        self.save(3, {'规则前提': {'城门': '打开'}, '前提': {'船': '沉没'}})
+        self.save(4, {}, '无关的一章。')
+        update = dict(revision=first['revision'], body='一无所获。', facts={'规则': {'城门': '关闭'}})
+        report = self.call('impact', **update)
+        self.assertTrue(report['draft'])
+        self.assertEqual([r['chapter'] for r in report['hits']], [3, 2])
+        self.assertIn('新增提示', report['hits'][0]['reasons'][0])
+        self.assertNotIn('沉没', str(report))
+        self.assertEqual(report['hits'][1]['title'], '宝剑')
+        self.assertEqual(self.call('load')['revision'], first['revision'])
+        saved = self.call('save', **update)
+        with self.assertRaises(ValueError):
+            self.call('impact', **update)
+        prior = self.call('impact', **dict(update, revision=saved['revision']))
+        self.assertFalse(prior['draft'])
+        self.assertEqual(prior['hits'], report['hits'])
+
+    def test_repair_preview_is_scoped_and_rejects_stale(self):
+        self.save(1, {'规则': {'城门': '开'}, '人物': {'阿禾': {'身份': '水手', '性格': '勇敢'}}})
+        self.save(2, {'故事线': '西线', '规则': {'城门': '关'}, '人物': {'阿禾': {'身份': '船长'}}})
+        self.save(3, {})
+        item = next(i for i in self.call('audit')['findings'] if i.get('group') == '人物资料/身份')
+        fields = dict(reviewId=item['id'], value='船长')
+        preview = self.call('repair_preview', **fields)
+        self.assertEqual(preview['facts']['人物']['阿禾'], {'身份': '船长', '性格': '勇敢'})
+        self.assertEqual(self.call('load')['facts']['人物']['阿禾']['身份'], '水手')
+        with self.assertRaises(ValueError):
+            self.call('repair_preview', 3, **fields)
+        memory.save(self.root, 2, {'故事线': '西线', '人物': {'阿禾': {'身份': '医生'}}})
+        with self.assertRaises(ValueError):
+            self.call('repair_preview', **fields)
+
+    def test_repair_uses_single_transaction_and_validates_numbers(self):
+        for n, delta in enumerate((10, -3, 5), 1):
+            self.save(n, {'故事线': '东线' if n < 3 else '西线', '收支': {'船票': delta}})
+        item = next(i for i in self.call('audit')['findings'] if i.get('group') == '收支')
+        self.assertIn(('东线', 2, -3), item['sources'])
+        patch = self.call('repair_preview', 2, reviewId=item['id'], value='-4')
+        self.assertEqual(patch['old'], -3)
+        self.assertEqual(patch['facts']['收支']['船票'], -4)
+        with self.assertRaises(ValueError):
+            self.call('repair_preview', 2, reviewId=item['id'], value='1.5')
+
     def test_dates_and_rewrite(self):
         original = self.save(1, {'日期': '2008-02-28', '人物': {'甲': {'生日': '1992-03-01', '身份': '船工'}}})
         self.assertEqual(original['ages'], {'甲': 15})

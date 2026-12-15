@@ -179,7 +179,9 @@ function collectMaterial(kind,title,tags,content) {
         rows.find(r => r.id === id).pending = Object.keys(item.notes).filter(r => !item.marks[r] || item.marks[r].status === '待处理').length
         showRows()
       })
-      detail.append(node('h2',role + ' · ' + entry.model),node('pre',entry.opinion),memo,select,save)
+      detail.append(node('h2',role + ' · ' + entry.model),node('pre',entry.opinion))
+      reviewEdits(detail,entry.opinion,item.body,history,leave)
+      detail.append(memo,select,save)
     }
   }
   el('open-reviews').onclick = () => action('reviews-info',async () => {

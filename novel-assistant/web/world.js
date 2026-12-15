@@ -552,7 +552,7 @@ el('open-audit').onclick = () => run(async () => {
           }
           label.append(choice)
           controls.append(label)
-          card.append(controls)
+          card.append(controls,repairEditor(r))
         }
         list.append(card)
       }
@@ -639,3 +639,93 @@ el('batch-save').onclick = () => eraAction(async () => {
   put('batch-status','已存入 ' + items.length + ' 条。')
   for (const box of batchResults.querySelectorAll('input:checked')) box.checked = false
 })
+
+
+function repairEditor(item) {
+  const box = node('details',''), source = node('select',''), value = node('textarea','')
+  const preview = node('button','预览修正'), result = node('div','')
+  box.className = 'repair'
+  source.setAttribute('aria-label','来源章节')
+  value.setAttribute('aria-label','修正值')
+  value.rows = 2
+  box.append(node('summary','修正来源记录'),node('p',item.group + ' · ' + item.key +
+    (item.group === '收支' ? ' · 请填写本章单笔变动，支出为负数。' : '')),source,value,preview,result)
+  item.sources.forEach(([line,n,old],i) => source.add(new Option(line + ' · 第' + n + '章 · ' + old,i)))
+  source.onchange = () => {
+    value.value = item.sources[source.selectedIndex][2]
+    result.replaceChildren()
+  }
+  source.onchange()
+  value.oninput = () => result.replaceChildren()
+  preview.onclick = () => run(async () => {
+    const n = item.sources[source.selectedIndex][1]
+    const fields = {n,reviewId:item.id,value:value.value}
+    try {
+      const patch = await api('repair_preview',fields)
+      if (patch.old === patch.value) return result.replaceChildren('请先修改原值。')
+      const apply = node('button','载入第' + n + '章草稿')
+      apply.className = 'primary'
+      result.replaceChildren(changeCard(patch.old,patch.value),apply)
+      apply.onclick = () => run(async () => {
+        try {
+          if (dirty) throw Error('请先关闭审查并保存当前草稿，再修正来源记录。')
+          const current = await api('repair_preview',fields)
+          const data = await api('load',{n})
+          if (patch.revision !== current.revision || data.revision !== current.revision) throw Error('章节已变化，请重新审查。')
+          auditPanel.close()
+          render(data)
+          const {摘要,...facts} = current.facts
+          el('facts').value = JSON.stringify(facts,null,2)
+          el('facts').dispatchEvent(new Event('input',{bubbles:true}))
+          put('notice','已修正草稿中的' + item.group + '「' + item.key + '」。请核对改稿影响，再保存版本。')
+        } catch (error) { result.replaceChildren(error.message) }
+      })
+    } catch (error) { result.replaceChildren(error.message) }
+  })
+  return box
+}
+
+const impactPanel = el('impact-panel')
+el('impact-close').onclick = () => impactPanel.close()
+el('open-impact').onclick = () => {
+  el('impact-query').value = ''
+  impactPanel.showModal()
+  analyzeImpact()
+}
+el('impact-form').onsubmit = e => { e.preventDefault(); analyzeImpact() }
+function analyzeImpact() {
+  run(async () => {
+    const results = el('impact-results')
+    results.replaceChildren()
+    put('impact-info','正在核对后续章节…')
+    try {
+      const facts = await readFacts()
+      if (el('summary').value) facts.摘要 = el('summary').value
+      const report = await api('impact',{facts,body:el('body').value,query:el('impact-query').value})
+      put('impact-info','第' + page.number + '章 · v' + report.base + ' → ' + (report.draft ? '当前草稿' : 'v' + page.revision) +
+        ' · 已查后文 ' + report.scanned + ' 章，建议核对 ' + report.hits.length + ' 章。')
+      for (const hit of report.hits) {
+        const link = node('button','第' + hit.chapter + '章 · ' + hit.line)
+        for (const reason of hit.reasons) link.append(node('span',reason))
+        link.onclick = () => {
+          if (!canLeave()) return
+          run(async () => {
+            try {
+              await flushDraft()
+              const next = await api('load',{n:hit.chapter})
+              impactPanel.close()
+              render(next)
+              const body = el('body'), start = body.value.indexOf(hit.title)
+              if (hit.title && start >= 0) {
+                body.focus()
+                body.setSelectionRange(start,start + hit.title.length)
+              }
+              put('notice',hit.reasons.join('\n'))
+            } catch (error) { put('impact-info',error.message) }
+          })
+        }
+        results.append(link)
+      }
+    } catch (error) { put('impact-info',error.message) }
+  })
+}

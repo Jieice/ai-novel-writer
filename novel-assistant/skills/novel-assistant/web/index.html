@@ -6,7 +6,7 @@
 <select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select>
 <button id="drafts">草稿箱</button><button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
 <main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div class="plan-actions"><button id="open-outline">大纲规划</button><button id="open-scenario">剧情推演</button></div><button id="volumes">整理分卷</button><div class="book-actions"><button id="open-materials">素材库</button><button id="open-daily">写作统计</button><button id="open-quality">全书分析</button><button id="open-reviews">审稿历史</button></div><div id="list"></div></nav>
-<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="focus-mode">专注写作</button><button id="open-team">协作审稿</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
+<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="focus-mode">专注写作</button><button id="open-team">协作审稿</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-impact">改稿影响</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
 <div id="focus-bar" hidden><span id="goal-count"></span><button id="open-layout">排版与目标</button></div>
 <section id="era-report" aria-live="polite" hidden></section>
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
@@ -173,6 +173,12 @@
 <div class="world-grid"><section><h2>本章变化</h2><div id="world-editor"></div><datalist id="plot-lines"></datalist><datalist id="world-names"></datalist><datalist id="clue-states"><option value="埋入"><option value="已回收"></datalist><datalist id="awareness"><option value="知道"><option value="不知"><option value="怀疑"></datalist></section>
 <section><h2>截至本章的预览</h2><select id="world-person" aria-label="按人物查看认知" hidden></select><input type="search" id="world-filter" aria-label="筛选设定" placeholder="筛选人物、物品或事件"><div id="world-view"></div></section></div>
 <div class="world-footer"><div id="world-info" role="status"></div><div class="voice-row"><button id="world-preview">更新预览</button><button id="world-apply" class="primary">应用到草稿</button></div></div>
+</dialog>
+<dialog id="impact-panel" aria-labelledby="impact-title">
+<div class="style-head"><h2 id="impact-title">改稿影响</h2><button id="impact-close">关闭</button></div>
+<p>对比草稿与正式稿。内容相同时对比最近两个版本。仅扫描已保存的后文，字词重合供参考。</p>
+<form id="impact-form"><input id="impact-query" aria-label="后文关键词" placeholder="补充关键词，空格分隔"><button class="primary">重新分析</button></form>
+<p id="impact-info" role="status"></p><div id="impact-results"></div>
 </dialog>
 <dialog id="audit-panel" aria-labelledby="audit-title"><div class="style-head"><h2 id="audit-title">全书审查</h2><span>仅检查已保存版本，含后文</span><button id="audit-close">关闭</button></div>
 <p id="audit-stats"></p><div class="pack-controls"><select aria-label="筛选审查类别" id="audit-kind"></select><select aria-label="筛选跨线处理状态" id="audit-review"><option value="">所有跨线状态</option><option value="pending">待核对</option><option value="shared">确认共用</option><option value="split">需要分线</option></select><label><input type="checkbox" id="audit-conflict"> 只看记录冲突</label></div><div id="audit-results"></div>

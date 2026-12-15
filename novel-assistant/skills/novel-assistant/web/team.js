@@ -148,6 +148,7 @@
       row.append(node('strong',role + ' · ' + name + (errors[role] ? ' · 未完成' : '')),
         node('pre',notes[role] || errors[role] || '等待审稿'))
       if (notes[role]) {
+        reviewEdits(row,notes[role],round.body,panel)
         const {prompt_tokens:a,completion_tokens:b} = usage[role]
         const rate = rates[name]
         const measured = Number.isInteger(a) && Number.isInteger(b)
@@ -216,7 +217,7 @@
     info('已保存，可在左侧「审稿历史」中对照改动并标记处理结果。')
   })
   el('team-export').onclick = () => {
-    const text = ['第' + chapter + '章 · 审稿意见',el('team-results').innerText,el('team-usage').textContent].join('\n\n')
+    const text = ['第' + chapter + '章 · 审稿意见',round.roles.map(role => role + ' · ' + round.models[role] + '\n' + (round.notes[role] || round.errors[role] || '等待审稿')).join('\n\n'),el('team-usage').textContent].join('\n\n')
     const link = node('a','')
     link.href = URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}))
     link.download = '第' + chapter + '章-审稿意见.txt'
@@ -226,3 +227,68 @@
   el('team-close').onclick = () => panel.close()
   panel.oncancel = event => {if (busy) event.preventDefault()}
 })()
+
+
+function changeCard(before, after) {
+  const box = node('div','')
+  box.className = 'compare edit-pair'
+  for (const [type,label,text] of [['past','原文',before],['present','建议',after]]) {
+    const side = node('section','')
+    side.className = type
+    side.append(node('strong',label),node('pre',String(text)))
+    box.append(side)
+  }
+  return box
+}
+
+function reviewEdits(parent, opinion, snapshot, panel, leave = () => !busy) {
+  const body = el('body')
+  const unique = (text, quote) => text.includes(quote) && text.indexOf(quote) === text.lastIndexOf(quote)
+  const original = parent.lastElementChild
+  const prose = []
+  for (const line of opinion.split('\n')) {
+    let pair
+    try { pair = JSON.parse(line.trim().replace(/^[-*]\s+/,'')) } catch {
+      prose.push(line)
+      continue
+    }
+    const from = pair?.原文, to = pair?.建议
+    if (typeof from !== 'string' || typeof to !== 'string' || !from.trim() || !to.trim() || from === to) {
+      prose.push(line)
+      continue
+    }
+    const block = node('div',''), note = node('p','')
+    const locate = node('button','定位原文'), use = node('button','采纳到草稿')
+    use.className = 'primary'
+    const valid = () => unique(snapshot,from) && unique(body.value,from)
+    function refresh() {
+      locate.hidden = use.hidden = !valid()
+      note.textContent = valid() ? (snapshot === body.value ? '' : '正文已改动，请核对上下文。') : '原文缺失或重复，请人工核对。'
+    }
+    locate.onclick = () => {
+      if (!valid()) return refresh()
+      if (!leave()) return
+      panel.close()
+      const start = body.value.indexOf(from)
+      body.focus()
+      body.setSelectionRange(start,start+from.length)
+    }
+    use.onclick = () => {
+      if (busy || !valid()) return refresh()
+      const start = body.value.indexOf(from)
+      body.setRangeText(to,start,start+from.length,'select')
+      body.dispatchEvent(new Event('input',{bubbles:true}))
+      block.replaceChildren(node('p','已采纳到草稿，关闭后可查看并保存版本。'))
+      panel.querySelectorAll('.edit-check').forEach(item => item.dispatchEvent(new Event('recheck')))
+    }
+    block.className = 'edit-check'
+    block.addEventListener('recheck',refresh)
+    block.append(changeCard(from,to),note,locate,use)
+    parent.append(block)
+    refresh()
+  }
+  if (original.tagName === 'PRE') {
+    original.textContent = prose.join('\n').trim()
+    original.hidden = !original.textContent
+  }
+}
