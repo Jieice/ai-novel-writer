@@ -495,10 +495,12 @@ function visitFinding(row) {
 }
 el('open-audit').onclick = () => run(async () => {
   put('notice','正在复核全书已保存的章节……')
-  const {chapters, recorded, dated, findings} = await api('audit')
+  const {chapters, recorded, dated, storylines, findings} = await api('audit')
   put('notice','')
   const kind = el('audit-kind'), conflict = el('audit-conflict'), list = el('audit-results')
-  put('audit-stats','共 ' + chapters + ' 章，' + recorded + ' 章有记录，' + dated + ' 章有年份可查年代。人物和规则依赖登记的事实。点击结果回到原章。')
+  const crossLine = findings.filter(row => row.kind === '故事线').length
+  const lineCount = Number.isInteger(storylines) ? storylines : 1
+  put('audit-stats','共 ' + chapters + ' 章、' + lineCount + ' 条故事线，' + recorded + ' 章有记录，' + dated + ' 章可查年代。' + crossLine + ' 条跨线记录待核对。人物、规则、关系、资产和伏笔按已登记事实复核。点击结果回到原章。')
   kind.replaceChildren(new Option('全部类别',''), ...[...new Set(findings.map(r => r.kind))].map(k => new Option(k,k)))
   conflict.checked = false
   function show() {

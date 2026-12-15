@@ -87,6 +87,47 @@ class WorldTest(unittest.TestCase):
         archives.recover(Path(archives.backup(self.root)), clone)
         self.assertEqual(continuity.audit(clone)['findings'], results)
 
+    def test_audit_exposes_shared_records_across_storylines(self):
+        self.save(1, {'故事线': '东线', '规则': {'城门': '开放'},
+                      '人物': {'阿禾': {'年龄': 20, '所在地': '海边', '性格': '谨慎'}},
+                      '关系': {'阿禾/阿宁': '信任'}, '伏笔': {'铜钥匙': '埋入'},
+                      '收支': {'阿禾/银钱': 10}})
+        self.save(2, {'故事线': '西线', '规则': {'城门': '封闭'},
+                      '人物': {'阿禾': {'年龄': 17, '所在地': '山谷', '性格': '谨慎'}},
+                      '关系': {'阿禾/阿宁': '敌对'}, '伏笔': {'铜钥匙': '已回收'},
+                      '收支': {'阿禾/银钱': -3}})
+        result = self.call('audit')
+        self.assertEqual(result['storylines'], 2)
+        cross_line = [item for item in result['findings'] if item['kind'] == '故事线']
+        self.assertEqual(len(cross_line), 4)
+        self.assertTrue(any('城门' in item['message'] and '东线' in item['message'] and
+                            '西线' in item['message'] for item in cross_line))
+        self.assertTrue(any('银钱' in item['message'] and '累计' in item['message'] for item in cross_line))
+        self.assertTrue(all(not item['conflict'] for item in cross_line))
+
+    def test_audit_does_not_flag_matching_facts_on_other_storylines(self):
+        self.save(1, {'故事线': '东线', '规则': {'城门': '开放'},
+                      '状态': {'阿禾/目标': '寻找钥匙', '阿禾/能力/读心': '已掌握'},
+                      '前提': {'阿禾/能力/读心': '已掌握'},
+                      '人物': {'阿禾': {'性格': '谨慎'}}})
+        self.save(2, {'故事线': '西线', '规则': {'城门': '开放'},
+                      '状态': {'阿禾/目标': '救出妹妹', '阿禾/能力/读心': '已失去'},
+                      '前提': {'阿禾/能力/读心': '已失去'},
+                      '人物': {'阿禾': {'性格': '勇敢'}}})
+        result = self.call('audit')
+        cross_line = [item for item in result['findings'] if item['kind'] == '故事线']
+        self.assertEqual(len(cross_line), 2)
+        self.assertTrue(any('阿禾' in item['message'] and '性格' in item['message'] for item in cross_line))
+        self.assertTrue(any('阿禾/目标' in item['message'] and '救出妹妹' in item['message'] for item in cross_line))
+
+    def test_audit_limits_long_cross_line_labels(self):
+        key, value = '目标' * 400, '谜底' * 400
+        self.save(1, {'故事线': '东线', '状态': {key: value}})
+        self.save(2, {'故事线': '西线', '状态': {key: value + '结束'}})
+        finding = next(item for item in self.call('audit')['findings'] if item['kind'] == '故事线')
+        self.assertLess(len(finding['message']), 600)
+        self.assertIn('…', finding['message'])
+
     def test_years_and_cli(self):
         self.call('year_save', bookYear=2021)
         self.save(1, {'日期': '2008-12-31'})

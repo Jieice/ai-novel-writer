@@ -8,6 +8,54 @@ import memory
 import world
 
 
+def short_label(value):
+    text = str(value)
+    return text if len(text) <= 120 else text[:117] + '…'
+
+
+def shared_storyline_findings(timeline):
+    """提示当前全书共用的事实中，出现了互相独立的支线记录。"""
+    latest, accounts = {}, {}
+    for row in timeline:
+        facts = row
+        line = facts.get('故事线', '主线').strip() or '主线'
+        chapter = row['chapter']
+        for group in ('状态', '关系', '前提', '伏笔', '期限', '规则'):
+            for key, value in facts.get(group, {}).items():
+                if group in ('状态', '前提') and world.ability(key):
+                    continue
+                latest.setdefault((group, key), {})[line] = (chapter, value)
+        for name, profile in facts.get('人物', {}).items():
+            for field, value in profile.items():
+                if field not in ('出场', '年龄', '生死', '所在地', '最短路程小时'):
+                    latest.setdefault(('人物资料/' + field, name), {})[line] = (chapter, value)
+        for key, change in facts.get('收支', {}).items():
+            balance, _ = accounts.setdefault((key, line), [0, chapter])
+            accounts[key, line] = [balance + change, chapter]
+
+    findings = []
+    for (group, key), entries in latest.items():
+        if len(entries) < 2 or len({value for _, value in entries.values()}) < 2:
+            continue
+        detail = '；'.join(f'「{short_label(line)}」第{chapter}章为「{short_label(value)}」'
+                             for line, (chapter, value) in entries.items())
+        findings.append(dict(chapter=max(chapter for chapter, _ in entries.values()), kind='故事线',
+                             conflict=False, message=f'{group}「{short_label(key)}」跨线记录不同，{detail}。'
+                             '这类事实目前全书共用，请核对是否应使用不同标记。'))
+    resources = {}
+    for (key, line), (balance, chapter) in accounts.items():
+        resources.setdefault(key, []).append((line, balance, chapter))
+    for key, entries in resources.items():
+        if len(entries) < 2:
+            continue
+        detail = '、'.join(f'「{short_label(line)}」累计变动 {balance}（第{chapter}章有记录）'
+                            for line, balance, chapter in entries)
+        findings.append(dict(chapter=max(chapter for _, _, chapter in entries), kind='故事线',
+                             conflict=False, message=f'收支「{short_label(key)}」在多条故事线都有记录，{detail}。'
+                             '余额目前全书合并累计，请核对是否应按故事线分别登记。'))
+    return findings
+
+
 def preview(root, n, facts):
     memory.validate(facts)
     with memory.database(root) as db:
@@ -26,6 +74,7 @@ def audit(root):
         report = memory.overview(db)
         dates = {item['chapter']: item['date'] for item in report['dates']}
         findings = report['findings']
+        findings.extend(shared_storyline_findings(report['timeline']))
         checked = 0
         for row in db.execute('SELECT n,body FROM current ORDER BY n'):
             n = row['n']
@@ -52,4 +101,5 @@ def audit(root):
             findings.append(dict(chapter=source, kind='伏笔', conflict=False, message=f'{key} 尚未回收，未设期限'))
     rows = report['timeline']
     return dict(chapters=len(rows), dated=checked, recorded=sum(len(row) > 1 for row in rows),
+                storylines=len({row.get('故事线', '主线').strip() or '主线' for row in rows}),
                 findings=sorted(findings, key=lambda r: r['chapter']))
