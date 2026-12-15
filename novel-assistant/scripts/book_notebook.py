@@ -43,13 +43,17 @@ ACTIONS = {'materials', 'material_save', 'material_delete', 'layout', 'layout_sa
            'reviews', 'review_store', 'review_read', 'review_mark', 'review_delete'}
 
 
+def ensure_table(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS notebook(
+        scope TEXT,id TEXT,rev INTEGER,value TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(scope,id))''')
+
+
 def manage(root, data):
     op = data['op']
     scope = 'layout' if op.startswith('layout') else 'materials' if op.startswith('material') else f"reviews/{data['n']}"
     with memory.database(root) as db:
-        db.execute('''CREATE TABLE IF NOT EXISTS notebook(
-            scope TEXT,id TEXT,rev INTEGER,value TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY(scope,id))''')
+        ensure_table(db)
         if op in ('materials', 'reviews'):
             rows = []
             for row in db.execute('SELECT * FROM notebook WHERE scope=? ORDER BY rowid DESC', (scope,)):

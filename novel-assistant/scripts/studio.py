@@ -28,6 +28,7 @@ import model_api as ai
 import slang
 import lexicon
 import voice_stats
+import craft
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
 WRITE_TIMEOUT = 180
@@ -125,12 +126,12 @@ def prepare_write(root, data, models):
         if POLISH[direction]:
             instruction = POLISH[direction] + '保持人物、事实、数字、视角和剧情顺序。' + instruction
             if direction == '减少套话':
-                phrases = [s for s in ('难以言喻', '不由自主地', '说时迟那时快', '毋庸置疑', '众所周知', '一股莫名的')
-                           if s in selection]
+                phrases = [s for s in craft.CLICHES if s in selection]
                 if phrases:
                     instruction += '选段中发现以下套话，请去掉这些措辞，保留实质信息。' + '、'.join(phrases)
             packet['要求'] = instruction
-    style = slang.guidance(root, data.get('style'), selection or body[-500:], context.get('previous', ''), n)
+    style = slang.guidance(root, data.get('style'), selection or body[-500:], context.get('previous', ''), n,
+                           data.get('calendar'))
     if style:
         packet['要求'] = (style + '\n' + instruction).strip()
     return models[model], packet
@@ -206,6 +207,12 @@ def dispatch(root, data, models=None):
         return book_metrics.daily(root)
     if op == 'quality':
         return book_metrics.quality(root)
+    if op == 'craft':
+        return craft.inspect(root, n, data)
+    if op == 'author_profile':
+        return craft.profile(root, n, data['chapters'])
+    if op in ('author_samples', 'author_save'):
+        return craft.samples(root, n, data)
     if op == 'memory_preview':
         _, packet = prepare_write(root, data, models or {})
         return recall.usage(packet['写前记忆'], data.get('budget', recall.DEFAULT))
@@ -269,11 +276,11 @@ def dispatch(root, data, models=None):
     if op == 'import_terms':
         with lexicon.storage() as db:
             return dict(imported=lexicon.import_rows(db, data['rows']))
-    if op in ('year_save', 'period_save', 'slang', 'slang_refresh', 'voice_save', 'voice_delete'):
+    if op in ('year_save', 'period_save', 'limits_save', 'slang', 'slang_refresh', 'voice_save', 'voice_delete'):
         return slang.manage(root, data)
     if op == 'style_preview':
         previous = '' if data.get('perspective') else m.context(root, n, storyline=data.get('storyline', '主线'))['previous']
-        return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], previous, n))
+        return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], previous, n, data.get('calendar')))
     if op == 'search':
         before = None if data.get('whole') is True else n
         return m.search(root, data['query'], before, data.get('offset', 0))
@@ -366,6 +373,7 @@ class Handler(BaseHTTPRequestHandler):
                   '/team.js': ('team.js', 'text/javascript'),
                   '/organize.js': ('organize.js', 'text/javascript'),
                   '/ledger.js': ('ledger.js', 'text/javascript'),
+                  '/craft.js': ('craft.js', 'text/javascript'),
                   '/world.js': ('world.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         if self.path not in assets:
             return self.send_error(404)

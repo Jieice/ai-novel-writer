@@ -199,11 +199,14 @@ form.onsubmit = e => { e.preventDefault(); changeProfile('save_profile') }
 el('test-profile').onclick = () => changeProfile('test_profile')
 el('remove-profile').onclick = () => changeProfile('delete_profile')
 const stylePanel = el('style-panel')
-let style = null, library, picked
+let style = null, library, picked, styleCalendar
+function calendarFields(facts) {
+  return Object.fromEntries(['日期','相隔天数','故事线','叙事'].filter(k=>Object.hasOwn(facts,k)).map(k=>[k,facts[k]]))
+}
 function updateStyle(value) {
   style = value
   el('style-state').hidden = !style && !page?.year
-  put('style-state', [page?.year && page.year + ' 年', style?.speaker, style?.samples?.length && '语言指纹', style && '用梗 · ' + style.level, ...(style?.terms || [])].filter(Boolean).join(' / '))
+  put('style-state', [page?.year && page.year + ' 年', style?.author?.length && '个人文风 · ' + style.author.length + ' 章', style?.speaker, style?.samples?.length && '语言指纹', style && '用梗 · ' + style.level, ...(style?.terms || [])].filter(Boolean).join(' / '))
 }
 let termOffset = 0, searchId = 0, searchTimer
 function loadVoice() {
@@ -220,7 +223,7 @@ function showVoices(name) {
   loadVoice()
 }
 function termFields(offset = 0) {
-  return {offset,query:el('term-query').value.trim(),allYears:el('show-all').checked}
+  return {offset,calendar:styleCalendar,query:el('term-query').value.trim(),allYears:el('show-all').checked}
 }
 async function searchTerms(offset = 0) {
   const id = ++searchId
@@ -269,7 +272,7 @@ function filterTerms() {
         library = await api('period_save',{...termFields(),title:term.title,periods})
         termOffset = 0
         picked.delete(term.title)
-        if (style?.terms.includes(term.title)) updateStyle(null)
+        if (style?.terms.includes(term.title)) updateStyle({...style,terms:[]})
         showLibrary()
         put('style-info',library.notice)
       })
@@ -278,7 +281,18 @@ function filterTerms() {
     collect.onclick = () => collectMaterial('年代',term.title,term.periods || '',
       [term.title,term.summary,term.periods].filter(Boolean).join('\n'))
     const actions = node('div','')
-    actions.append(edit,collect)
+    if (term.limits) label.append(node('span','手设限定 · ' + term.limits))
+    const limit = node('button','用词限定')
+    limit.onclick = () => {
+      const limits = prompt('本机各书共用，示例为 年龄=18-35 地区=上海 场景=职场。可单填一项，清空取消手设限定。',term.limits)
+      if (limits === null) return
+      styleAction(async () => {
+        library = await api('limits_save',{...termFields(termOffset),title:term.title,limits,before:term.limits})
+        showLibrary()
+        put('style-info',library.notice)
+      })
+    }
+    actions.append(edit,limit,collect)
     row.append(label,actions)
     list.append(row)
   }
@@ -329,7 +343,7 @@ function yearFields() {
 }
 el('year-save').onclick = () => styleAction(async () => {
   if (!el('book-year').reportValidity() || !el('chapter-year').reportValidity()) return
-  library = await api('year_save',yearFields())
+  library = await api('year_save',{...yearFields(),calendar:styleCalendar})
   clearEra()
   page.year = library.year
   termOffset = 0
@@ -407,7 +421,10 @@ el('level').onchange = () => {
 el('open-style').onclick = () => run(async () => {
   termOffset = 0
   el('show-all').checked = false
-  library = await api('slang')
+  styleCalendar = calendarFields(await readFacts())
+  library = await api('slang',{calendar:styleCalendar})
+  for (const key of ['age','region','scene']) el('slang-'+key).value = style?.[key] ?? ''
+  el('slang-context').open = !!(style?.region || style?.scene || style?.age != null)
   el('book-year').value = library.bookYear ?? ''
   el('chapter-year').value = library.chapterYear ?? ''
   picked = new Set(style?.terms || [])
@@ -475,12 +492,16 @@ function previewStyle(apply) {
   const {bookYear,chapterYear} = yearFields()
   if (library.bookYear !== bookYear || library.chapterYear !== chapterYear) return put('style-info','请先保存年份。')
   const samples = [...el('samples').querySelectorAll('input:checked')].map(box => box.value)
-  const value = {speaker,level,modern,terms:[...picked],samples}
+  if (!el('slang-age').reportValidity()) return
+  const value = {speaker,level,modern,terms:[...picked],samples,author:style?.author,
+    age:el('slang-age').value === '' ? null : Number(el('slang-age').value),
+    scene:el('slang-scene').value.trim(),region:el('slang-region').value.trim()}
   styleAction(async () => {
     const body = el('body')
     const selection = el('mode').value === '润色' && body.value.slice(body.selectionStart,body.selectionEnd)
-    const result = await api('style_preview',{style:value,storyline:page.storyline,perspective:viewpoint.value,excerpt:selection || Array.from(body.value).slice(-500).join('')})
+    const result = await api('style_preview',{style:value,calendar:styleCalendar,storyline:page.storyline,perspective:viewpoint.value,excerpt:selection || Array.from(body.value).slice(-500).join('')})
     if (!apply) return put('style-preview',result.text || '本次生成沿用原文，不附加口吻或词条。')
+    page.year = library.year
     updateStyle(result.text ? value : null)
     stylePanel.close()
     put('notice',page.models.length ? '设置已应用，下次生成生效。' : '设置已应用。要生成预览，请先添加模型。')
@@ -773,7 +794,7 @@ async function writeChapter(previewOnly, memoryHash) {
     throw Error('请核对新故事线的记忆后重新生成')
   }
   const request = {storyline, place:draft.地点 ?? '', budget:Number(el('memory-budget').value), perspective:viewpoint.value, perspectiveRevision:page.perspectiveRevision,
-    style, n:page.number, model:el('model').value, mode,
+    style, calendar:calendarFields(draft), n:page.number, model:el('model').value, mode,
     profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:[el('instruction').value,el('material-context').value && '参考素材（仅作参考）\n' + el('material-context').value].filter(Boolean).join('\n')}
   if (mode === '润色') {
     request.polish = el('polish').value

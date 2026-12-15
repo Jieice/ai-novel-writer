@@ -3,9 +3,11 @@ from contextlib import closing
 from datetime import date
 from http.client import HTTPException, HTTPSConnection
 import json
+import re
 from urllib.parse import urlencode
 
 import lexicon
+import craft
 from lexicon import storage
 import voice_stats
 from years import HISTORY
@@ -134,7 +136,8 @@ def term(db, title, year, boards):
                 raise ValueError('未找到词条，请重新选择')
             summary, tags, updated = row
             source = '梗百科'
-    result = dict(title=title, summary=summary, tags=tags, source=source, updated=updated,
+    limits = db.execute('SELECT value FROM preferences WHERE name=?', ('limits:' + title,)).fetchone()
+    result = dict(title=title, summary=summary, tags=tags, limits=limits[0] if limits else '', source=source, updated=updated,
                   **lexicon.period_info(db, title, year))
     if year:
         return dict(result, hot=False, offboard=False, heat='')
@@ -212,7 +215,22 @@ def manage(root, data):
             term(db, title, None, [])
             lexicon.set_periods(db, title, data['periods'])
             notice = '已保存流行期' if data['periods'].strip() else '已恢复默认流行期'
-        setting = lexicon.story(db, book, data['n'])
+        if op == 'limits_save':
+            db.execute('BEGIN IMMEDIATE')
+            title, limits = data['title'], data['limits']
+            if term(db, title, None, [])['limits'] != data.get('before'):
+                raise ValueError('词条限定已变化，请重新查词')
+            if not isinstance(limits, str) or not limits.isprintable() or len(limits) > 180:
+                raise ValueError('词条限定请使用单行文字，最多 180 字')
+            for token in limits.split():
+                if re.fullmatch(r'(?:地区|场景)=[^= ]{1,40}', token):
+                    continue
+                match = re.fullmatch(r'年龄=([0-9]{1,16})-([0-9]{1,16})', token)
+                if not match or int(match[1]) > int(match[2]):
+                    raise ValueError('限定示例为 年龄=18-35 地区=上海 场景=职场，用空格分隔')
+            db.execute('INSERT OR REPLACE INTO preferences VALUES(?,?)', ('limits:' + title, limits.strip()))
+            notice = '已保存用词限定' if limits.strip() else '已清除手设限定'
+        setting = lexicon.story(db, book, data['n'], data.get('calendar'))
         if op in ('voice_save', 'voice_delete'):
             name, role, note = data['name'].strip(), data.get('role'), data.get('note', '').strip()
             if not name or len(name) > 40 or len(note) > 180:
@@ -240,9 +258,36 @@ def manage(root, data):
                 genre=category, period=category in PERIOD, notice=notice)
 
 
-def guidance(root, options, excerpt, previous='', n=1):
+def situation(options):
+    age = options.get('age')
+    region, scene = options.get('region', ''), options.get('scene', '')
+    if age is not None and (type(age) is not int or not 0 <= age < 2**53):
+        raise ValueError('人物年龄请填非负整数，或留空')
+    if any(not isinstance(s, str) or not s.isprintable() or len(s) > 40 for s in (region, scene)):
+        raise ValueError('地区和场景各限 40 字')
+    return age, region.strip(), scene.strip()
+
+
+def fits_context(tags, age, region, scene):
+    for prefix, value in [('地区=', region), ('场景=', scene)]:
+        allowed = [s[len(prefix):] for s in tags.split() if s.startswith(prefix)]
+        if allowed and value not in allowed:
+            return False
+    ages = [s[3:] for s in tags.split() if s.startswith('年龄=')]
+    if ages:
+        ranges = [re.fullmatch(r'([0-9]{1,16})-([0-9]{1,16})', s) for s in ages]
+        if age is None or not any(m and int(m[1]) <= age <= int(m[2]) for m in ranges):
+            return False
+    return True
+
+
+def matches_context(row, age, region, scene):
+    return all(fits_context(tags, age, region, scene) for tags in (row['tags'], row['limits']))
+
+
+def guidance(root, options, excerpt, previous='', n=1, calendar=None):
     with storage() as db:
-        year = lexicon.story(db, str(root.resolve()), n)['year']
+        year = lexicon.story(db, str(root.resolve()), n, calendar)['year']
     options = options or {}
     if not isinstance(options, dict) or not isinstance(excerpt, str):
         raise ValueError('口吻参数无效')
@@ -253,6 +298,8 @@ def guidance(root, options, excerpt, previous='', n=1):
         raise ValueError('请检查人物与热梗设置')
     limit = LEVELS[level]
     hints = [f'故事发生在公元 {year} 年，言谈符合当时背景，避免年代穿帮。'] if year else []
+    if options.get('author'):
+        hints.append(craft.profile(root, n, options['author'])['text'])
     if name:
         with storage() as db:
             voice = db.execute('SELECT role,note FROM voices WHERE book=? AND name=?',
@@ -272,25 +319,33 @@ def guidance(root, options, excerpt, previous='', n=1):
         return '\n'.join(hints)
     if len(selected) > limit or any(not isinstance(k, str) for k in selected):
         raise ValueError(f'请重新选择词条，本档最多选 {limit} 个')
+    age, region, scene = situation(options)
+    setting = {key: value for key, value in [('年龄', age), ('地区', region), ('场景', scene)] if value not in (None, '')}
+    if setting:
+        hints.append('按以下人物与场景选词，避免刻板印象，不合适可不用梗。' + json.dumps(setting, ensure_ascii=False))
     with storage() as db:
         boards = [] if year else board_rows(db)
         if selected:
             chosen = [term(db, k, year, boards) for k in selected]
             if any(not row['fits'] for row in chosen):
                 raise ValueError(f'词条未标注在 {year} 年流行，请核对流行期或重新选择')
+            for row in chosen:
+                if not matches_context(row, age, region, scene):
+                    raise ValueError(f'「{row["title"]}」有年龄、地区或场景限定，请核对词条标签')
         else:
             # 外部词条只能由作者手选，未设置年份时沿用原有场景词表。
             weighted = []
             for title, (_, tags) in (BUILTIN if year else SEEDS).items():
-                score = sum(tag in excerpt for tag in tags.split())
+                matched = [tag for tag in tags.split() if tag in excerpt or tag in scene or tag == region]
+                score = len(matched)
                 if not score or title in excerpt or title in previous:
                     continue
                 row = term(db, title, year, boards)
-                if row['fits'] and not row['offboard']:
-                    weighted.append((row['hot'], score, title, row))
+                if row['fits'] and not row['offboard'] and matches_context(row, age, region, scene):
+                    weighted.append((sum(tag in scene or tag == region for tag in matched), row['hot'], score, title, row))
             chosen = [r[-1] for r in sorted(weighted, reverse=True)[:limit]]
-    if year and not chosen:
-        hints.append('没有适合本段的当年词条，沿用原文，不添加网络梗。')
+    if not chosen and (year or setting):
+        hints.append('没有适合本段的词条，沿用原文，不添加网络梗。')
         return '\n'.join(hints)
     hints.append(f'题材为{category}。用梗强度为{level}，最多 {limit} 处，只在合适的对话里使用。'
                  '不改事实，不强行加梗，避免重复和解释梗义。')

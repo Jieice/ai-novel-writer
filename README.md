@@ -2,12 +2,13 @@
 
 面向长篇小说和连载创作的本地工作台与 AI 助手。正文以 Markdown 文件保存，创作时可按章节追踪人物、时间、设定、关系和伏笔。你可以使用 Windows 便携版，也可以安装独立技能或 Claude 插件。
 
-**当前版本 v3.9.8** · [查看最新版本与全部下载](https://github.com/Jieice/ai-novel-writer/releases/latest) · [使用手册](docs/guide.md)
+**当前版本 v3.9.9** · [查看最新版本与全部下载](https://github.com/Jieice/ai-novel-writer/releases/latest) · [使用手册](docs/guide.md)
 
 ![AI小说创作系统工作台，展示章节正文、人物关系和写作工具](docs/assets/studio.png)
 
 ## 主要功能
 
+- **复核当前草稿**。在[写作复核](docs/guide.md#写作复核)里核对人物言行、定位套话和重复句，勾选自己的前文对比文风。可在[口吻与热梗](docs/guide.md#口吻与热梗)里按年代、年龄、地区和场景选词。
 - **规划和管理长篇作品**。按章节写作，整理[大纲](docs/guide.md#大纲规划)、[草稿](docs/guide.md#草稿箱)和[分卷](docs/guide.md#整理分卷)，并在[书架](docs/guide.md#作品书架)上切换多本作品。
 - **按需使用 AI 协助创作**。配置兼容的模型服务后，可[续写和润色](docs/guide.md#续写与选段润色)、[提取记忆](docs/guide.md#从本章提取记忆)、[协作审稿](docs/guide.md#工作台协作审稿)、比较剧情路线和模拟人物反应。可逐条定位和采纳审稿建议，保存前用[改稿影响](docs/guide.md#改稿影响)核对后文。
 - **检查人物与剧情连续性**。按故事线记录人物造型、年龄、所在地、认知和能力，查看[人物关系图](docs/guide.md#人物关系图)与[故事时间轴](docs/guide.md#故事时间轴)。在[全书审查](docs/guide.md#世界观与全书审查)标记跨线差异，来源变化后重新提醒。

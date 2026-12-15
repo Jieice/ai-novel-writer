@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script><script src="/drafts.js" defer></script><script src="/outline.js" defer></script><script src="/relations.js" defer></script><script src="/team.js" defer></script><script src="/notebook.js" defer></script><script src="/insights.js" defer></script><script src="/scenarios.js" defer></script><script src="/organize.js" defer></script><script src="/ledger.js" defer></script></head>
+<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script><script src="/drafts.js" defer></script><script src="/outline.js" defer></script><script src="/relations.js" defer></script><script src="/team.js" defer></script><script src="/notebook.js" defer></script><script src="/insights.js" defer></script><script src="/scenarios.js" defer></script><script src="/organize.js" defer></script><script src="/ledger.js" defer></script><script src="/craft.js" defer></script></head>
 <body>
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
 <select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select>
 <button id="drafts">草稿箱</button><button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
 <main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div class="plan-actions"><button id="open-outline">大纲规划</button><button id="open-scenario">剧情推演</button></div><div class="plan-actions"><button id="volumes">整理分卷</button><button id="open-organize">档案整理</button></div><div class="book-actions"><button id="open-materials">素材库</button><button id="open-daily">写作统计</button><button id="open-quality">全书分析</button><button id="open-reviews">审稿历史</button></div><div class="plan-actions"><button id="open-ledger">记忆中心</button><button id="open-checkup">旧书体检</button></div><div id="list"></div></nav>
-<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="focus-mode">专注写作</button><button id="open-team">协作审稿</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-impact">改稿影响</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
+<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="focus-mode">专注写作</button><button id="open-team">协作审稿</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-impact">改稿影响</button><button id="open-craft">写作复核</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
 <div id="focus-bar" hidden><span id="goal-count"></span><button id="open-layout">排版与目标</button></div>
 <section id="era-report" aria-live="polite" hidden></section>
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
@@ -221,6 +221,14 @@
 <div id="settings-info" class="wide" role="status"></div>
 <div class="wide settings-actions"><button type="button" id="remove-profile">删除</button><button type="button" id="cancel-settings">关闭</button><button type="button" id="test-profile">测试连接</button><button class="primary" id="save-profile">保存配置</button></div>
 </form></dialog>
+<dialog id="craft-panel" class="book-panel" aria-labelledby="craft-title">
+<div class="style-head"><h2 id="craft-title">写作复核</h2><span id="craft-scope"></span><button id="craft-close">关闭</button></div>
+<div class="book-row" id="craft-tabs"><button>人物行为</button><button>个人文风</button><button>AI 味提示</button></div>
+<div id="craft-stats" class="book-metrics"></div><p id="craft-help"></p>
+<div id="craft-results" class="book-list"></div>
+<section id="author-panel" hidden><input type="search" id="author-filter" aria-label="查找样本章" placeholder="按章号或开头筛选">
+<div id="author-rows"></div><div class="book-row"><button id="author-check">对比文风</button><button id="author-save">记住样本</button><button id="author-apply" class="primary">本章采用</button><button id="author-clear">本章停用</button></div>
+<div id="author-report"></div></section><p id="craft-info" role="status"></p></dialog>
 <dialog id="style-panel" aria-labelledby="style-title">
 <div class="style-head"><h2 id="style-title">口吻与热梗</h2><span id="book-genre"></span><button id="style-close">关闭</button></div>
 <div class="era-row">
@@ -238,6 +246,11 @@
 <p>仅分析前文明确标注说话人的台词。勾选的样本用于本地统计，生成时发送统计结果。</p>
 <button id="analyze">分析前文台词</button><div id="samples"></div>
 <h2>用梗强度</h2>
+<details id="slang-context"><summary>人物与场景限定</summary>
+<label>说话时年龄<input type="number" min="0" step="1" id="slang-age" placeholder="可留空"></label>
+<label>地区<input id="slang-region" maxlength="40" placeholder="例如上海"></label>
+<label>场景<input id="slang-scene" maxlength="40" placeholder="例如职场、校园中的一项"></label>
+<p>限定只用于本章。词条限定需逐项匹配，未填时跳过有限定的词。生成时这些信息会随要求发送。</p></details>
 <select id="level" aria-label="用梗强度"><option>关闭</option><option value="自然">自然 · 最多 1 处</option><option value="活跃">活跃 · 最多 2 处</option><option value="高强度">高强度 · 最多 3 处</option></select>
 <label id="period-row" hidden><input type="checkbox" id="modern"> 允许本书使用现代网络梗</label>
 <p>不选词时按选段或章末场景推荐，用量由模型掌握。手选的网络词条及释义会随生成要求发送给模型。人物资料保存在本机。切换章节会重置本次选择。</p>

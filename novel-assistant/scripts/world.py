@@ -215,11 +215,18 @@ def update_people(n, facts, people, sources, now, warn, line):
             warn(n, '年龄', f'{name}登记为{change["年龄"]}岁，按第{n if after else line.origins[name]["生日"]}章生日计算为{actual}岁', True)
 
 
-def chapter_date(root, n):
+def chapter_date(root, n, calendar=None):
     """独立检查也能读到已保存的日期，不在未建库的作品中创建记忆库。"""
     from contextlib import closing
     import json
     import sqlite3
+    if calendar is not None:
+        from memory import validate
+        validate(calendar)
+        if not calendar.keys() <= {'日期', '相隔天数', '故事线', '叙事'}:
+            raise ValueError('请核对本章日期')
+        if '相隔天数' not in calendar:
+            return calendar.get('日期')
     path = root / '.novel/story.db'
     if not path.is_file():
         return None
@@ -227,10 +234,13 @@ def chapter_date(root, n):
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
         if db.execute('PRAGMA user_version').fetchone()[0] != 1:
             return None
-        for number, raw in db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n,)):
+        for number, raw in db.execute('SELECT n,facts FROM current WHERE n<=? ORDER BY n', (n if calendar is None else n-1,)):
             clock.step(number, json.loads(raw), lambda *args: None)
             if number == n:
                 return clock.current
+    if calendar is not None:
+        clock.step(n, calendar, lambda *args: None)
+        return clock.current
     return None
 
 

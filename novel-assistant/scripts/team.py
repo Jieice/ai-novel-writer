@@ -10,7 +10,7 @@ import recorder
 
 
 REVIEWERS = {
-    '逻辑编辑': editorial.ROLES['连贯性编辑'],
+    '逻辑编辑': editorial.ROLES['连贯性编辑'] + '对照有记录的性格、目标和知情时间，找出行为转折缺少铺垫之处。区分伪装、成长和同名人物。',
     '文笔编辑': '关注叙事节奏、人物对白和重复解释。引用原句，给出保留原意的局部修改示例。',
     '读者': editorial.ROLES['普通读者'] + editorial.ROLES['网文编辑'],
     '总编': editorial.ROLES['总编'] + editorial.ROLES['主笔'] + '指出意见间的分歧。没有其他意见时独立审稿。'

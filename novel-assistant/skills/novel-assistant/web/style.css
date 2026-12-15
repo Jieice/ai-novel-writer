@@ -12,7 +12,7 @@ h1{font:600 28px/1.4 serif;margin:6px 0;overflow-wrap:anywhere}h2{font-size:16px
 p,small,label,#count{color:var(--muted);font-size:13px}small{letter-spacing:3px}
 button,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 14px;background:var(--paper)}
 button,summary{cursor:pointer}button:hover,.active{background:var(--accent);color:var(--active)}button:disabled{opacity:.6}
-.primary,.primary:hover{background:#efc785;color:#193834;border:0;font-weight:600;padding:9px 20px}
+button.primary:hover{background:#efc785;color:#193834}.primary{background:#efc785;color:#193834;border:0;font-weight:600;padding:9px 20px}
 #new{width:100%;margin:10px 0 22px;color:var(--sea);border-color:var(--edge)}
 #list button,#versions button{display:block;width:100%;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:none;margin-bottom:6px}
 #list button:not(.active),#versions button{background:transparent}#versions button{font-size:13px;padding:5px}#versions button:hover,#list button:hover{background:var(--accent)}
@@ -286,6 +286,12 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #quality-results progress{display:block;width:100%;margin:5px 0}#quality-results details,#quality-results>div{border-bottom:1px solid var(--line);padding:8px 0}
 #quality-results summary{margin:0}#quality-results :is(details,div) button{font-size:13px;margin:3px 5px;padding:4px 8px}
 #quality-tabs [aria-pressed=true]{color:var(--paper);background:var(--sea)}
+#craft-panel{width:min(780px,96vw)}#craft-tabs [aria-pressed=true]{color:var(--active);background:var(--accent);border-color:var(--sea)}
+#craft-info,#author-report{color:var(--sea)}#craft-results{max-height:44dvh}#craft-results section{padding:12px 16px;background:var(--card);border-radius:10px;margin-bottom:8px}
+#craft-results strong{color:var(--sea)}#craft-results section div{white-space:pre-wrap;margin-top:6px}#craft-results button{margin-right:8px;padding:5px 10px}
+#author-rows{max-height:26dvh;overflow:auto;margin:8px 0}#author-rows label{display:block;padding:6px;color:var(--ink);cursor:pointer}#author-rows label:hover{background:var(--accent)}#author-rows input{accent-color:var(--sea);margin-right:8px}
+#author-filter{width:100%}#craft-stats span{display:block}#craft-panel:not(:has(#author-panel:not([hidden]))) #craft-stats span{display:none}
+@media(max-width:700px){#author-panel .book-row{display:grid;grid-template-columns:1fr 1fr}#craft-panel .style-head{flex-wrap:wrap}#craft-tabs{gap:4px}#craft-tabs button{font-size:12px;padding:6px}#style-panel .voice-row{flex-wrap:wrap}}
 @media(max-width:700px){.book-grid{display:block}.book-grid .book-list{max-height:21dvh}.book-panel{padding:14px}.book-metrics{gap:4px}.book-metrics div{font-size:12px;padding:10px 6px}.book-metrics strong{font-size:17px}.book-panel button{padding:6px 9px}#day-grid{gap:3px;font-size:11px}.focused .brand{display:none}.focused header{justify-content:space-between}.focused #body.typewriter{padding-block:16dvh}}
 
 .edit-check,.repair{padding:10px 0;border-top:1px solid var(--edge)}

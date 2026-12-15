@@ -40,9 +40,9 @@ def year_value(value):
     return value
 
 
-def story(db, book, n):
+def story(db, book, n, calendar=None):
     years = dict(db.execute('SELECT n,year FROM story_years WHERE book=? AND n IN (0,?)', (book, n)))
-    when = world.chapter_date(Path(book), n) if n not in years else None
+    when = world.chapter_date(Path(book), n, calendar) if n not in years else None
     return dict(bookYear=years.get(0), chapterYear=years.get(n), year=world.effective_year(years, n, when))
 
 
