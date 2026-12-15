@@ -6,6 +6,9 @@
     人物身份:'在世界观中登记身份和别名。关系填写「前世」「转世」「真名」「化名」「伪装身份」时，左边是右边的对应身份。关联不会合并人物认知。',
     物品流转:'按章节显示全书共用的持有人或状态。在世界观的物品页填章前要求与本章变化，红色表示与已登记的章前状态不符。',
     伏笔管理:'查看全书线索和历次回收。重新埋入会重置期限，当前进度以最后保存的章号为准。',
+    剧情因果:'自动匹配同线已登记的章前要求。可手动补充两章之间的缘由。改动起因章后，到「改稿影响」筛选因果链。',
+    人物成长:'按完整档案名和故事线追踪变化。回忆单列，穿越后重新起算。未确认身份的记录请到旧书体检核对。',
+    分卷提要:'按卷、故事线和阶段整理已保存的摘要与事实。可在世界规则的状态中填写「剧情阶段」。下载包含全书各线，可能透露后文。',
     同章拆分:'选章后输入原档案全名。按条分配标记，留空保留原归属。跨章节批量改名请用档案整理。',
     旧书体检:'按已登记的事实核对重名、遗漏、失效关联和冲突。点击查看原章记录，可逐条预览修正。跨线差异与年代请看全书审查。'
   }
@@ -170,6 +173,61 @@
     put('ledger-help','仅显示第' + n + '章，重新选择记忆溯源可查看全部。')
     draw()
   }
+  const tools = el('arc-tools')
+  function causeForm(item) {
+    showDetail(item ? '核对因果' : '登记因果')
+    function picker(label,value) {
+      const select = node('select','')
+      select.setAttribute('aria-label',label)
+      for (const n of Object.keys(book.versions)) select.add(new Option('第'+n+'章',n))
+      if (book.versions[value]) select.value = value
+      select.disabled = !!item
+      return select
+    }
+    const start = picker('起因章',item?.start), end = picker('结果章',item?.end || page.number)
+    if (!item && end.selectedIndex === 0) end.selectedIndex = 1
+    const note = node('textarea','')
+    note.setAttribute('aria-label','因果说明')
+    note.placeholder = '例如，船工为报救命之恩送来密信。'
+    note.value = item?.note || ''
+    const context = node('p','')
+    const chapters = new Map(book.digest.flatMap(g=>g.chapters.map(c=>[c.n,g.line+' · '+c.summary])))
+    start.onchange = end.onchange = () => {
+      context.textContent = [start,end].map(s=>'第'+s.value+'章 · '+chapters.get(Number(s.value))).join('\n')
+    }
+    start.onchange()
+    const submit = remove => action(async () => {
+      if (dirty) throw Error('请先保存当前草稿。')
+      const a = Number(start.value), b = Number(end.value)
+      if (remove && !confirm('解除这条手动登记的因果关系？章节内容保留。')) return
+      await api(remove ? 'cause_delete' : 'cause_save',{start:a,end:b,note:note.value,before:item,
+        versions:[book.versions[a],book.versions[b]]})
+      book = await api('ledger')
+      choose('剧情因果')
+      info(remove ? '已解除登记。' : '因果记录已随作品保存。')
+    })
+    context.style.whiteSpace = 'pre-wrap'
+    detail.append(wrap(node('span','起因'),start,node('span','结果'),end),context,note,
+      button(item ? '确认当前版本' : '保存因果',()=>submit(false)))
+    if (item) detail.append(button('解除登记',()=>submit(true)))
+  }
+  function digestRows() {
+    return book.digest.map(g=>{
+      const title = [g.volume,g.line,g.stage,'第'+g.chapters[0].n+'章至第'+g.chapters.at(-1).n+'章'].join(' · ')
+      const changes = Object.entries(g.changes).map(([k,v])=>k+' · '+v)
+      const summary = [...changes,g.clues.length && '阶段末未收伏笔 · '+g.clues.join('、')].filter(Boolean).join('\n')
+      const history = g.chapters.map(c=>({n:c.n,text:'第'+c.n+'章 · '+(c.mode==='顺叙' ? '' : c.mode+' · ')+c.summary}))
+      return {title,kind:g.volume,summary,history}
+    })
+  }
+  function downloadDigest() {
+    const text = ['# '+page.title+' · 分卷提要',...digestRows().map(x=>['## '+x.title,x.summary,...x.history.map(h=>h.text)].filter(Boolean).join('\n\n'))].join('\n\n')
+    const link = node('a','')
+    link.href = URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}))
+    link.download = page.title+'-分卷提要.md'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+  }
   function draw() {
     const q = search.value.trim().toLowerCase()
     const matches = rows.filter(x=>(!chapter || x.n === chapter) && (!filter.value || x.kind === filter.value) && x.text.toLowerCase().includes(q))
@@ -182,7 +240,14 @@
       for (const x of matches.slice(start,start+50)) {
         const card = node('section','')
         card.append(node('strong',x.title))
-        if (x.r) {
+        if (x.summary) card.append(node('p',x.summary))
+        if (x.edge) {
+          const e = x.edge
+          const actions = wrap(button('打开起因章',()=>jump(e.start)),button('打开结果章',()=>jump(e.end)))
+          if (e.manual) actions.append(button('核对登记',()=>causeForm(e.manual)))
+          if (e.kind === '待复核') card.classList.add('ledger-warn')
+          card.append(actions)
+        } else if (x.r) {
           const r = x.r, actions = wrap(sourceButton(r),button('打开原章',()=>jump(r.n)))
           if (r.path[0] !== '长篇记忆') actions.append(button('修正',()=>repair(r)))
           card.append(actions)
@@ -194,12 +259,18 @@
         } else {
           const fold = node('details','')
           fold.append(node('summary','查看历次记录 · ' + x.history.length))
-          for (const step of x.history) {
-            const r = step.r
-            const line = wrap(node('span',step.text),sourceButton(r),button('修正',()=>repair(r)))
-            if (step.warn) line.classList.add('ledger-warn')
-            fold.append(line)
-          }
+          fold.firstElementChild.addEventListener('click', () => {
+            for (const step of x.history) {
+              if (step.n) {
+                fold.append(wrap(node('span',step.text),button('打开原章',()=>jump(step.n))))
+                continue
+              }
+              const r = step.r
+              const line = wrap(node('span',step.text),sourceButton(r),button('修正',()=>repair(r)))
+              if (step.warn) line.classList.add('ledger-warn')
+              fold.append(line)
+            }
+          },{once:true})
           card.append(fold)
         }
         list.append(card)
@@ -219,6 +290,8 @@
     if (tab !== '同章拆分') back()
     for (const b of el('ledger-tabs').children) b.setAttribute('aria-pressed',b.textContent === name)
     put('ledger-help',help[name])
+    tools.replaceChildren()
+    tools.hidden = !['剧情因果','分卷提要'].includes(name)
     if (name === '同章拆分') {
       showDetail('同章拆分')
       const select = node('select',''), who = node('input','')
@@ -231,7 +304,23 @@
       detail.replaceChildren(node('p',help[name]),wrap(select,who,button('读取本章归属',()=>split(Number(select.value),who.value.trim()))))
       return
     }
-    if (name === '旧书体检') {
+    if (name === '剧情因果') {
+      if (Object.keys(book.versions).length >= 2) tools.append(button('登记因果',()=>causeForm()))
+      else tools.append(node('span','至少保存两章后可登记。'))
+      rows = book.causes.map(edge=>({edge,kind:edge.kind,title:'第'+edge.start+'章 → 第'+edge.end+'章 · '+edge.kind+' · '+edge.note}))
+    } else if (name === '人物成长') {
+      rows = book.growth.map(t=>{
+        const history = t.steps.map(s=>{
+          const r = record(s.record)
+          const text = '第'+r.n+'章 · '+(s.mode==='顺叙'?'':s.mode+' · ')+s.field+' · '+(s.old==null?'':s.old+' → ')+r.value
+          return {r,text}
+        })
+        return {title:t.name+' · '+t.line+' · '+history.length+' 条',kind:t.line,history}
+      })
+    } else if (name === '分卷提要') {
+      rows = digestRows()
+      if (rows.length) tools.append(button('下载全书提要',downloadDigest))
+    } else if (name === '旧书体检') {
       rows = book.issues.map(i=>({issue:i,kind:i.kind,title:'第'+i.n+'章 · '+i.kind+' · '+i.message}))
     } else if (name === '物品流转') {
       rows = book.items.map(item=>{
@@ -258,7 +347,7 @@
         return {r,n:r.n,kind:r.path[0],title}
       }).reverse()
     }
-    for (const x of rows) x.text = x.title + ' ' + (x.history || []).map(h=>h.text).join(' ')
+    for (const x of rows) x.text = x.title + ' ' + (x.summary || '') + ' ' + (x.history || []).map(h=>h.text).join(' ')
     filter.replaceChildren(new Option('全部类别',''),...[...new Set(rows.map(x=>x.kind))].map(k=>new Option(k,k)))
     draw()
   }

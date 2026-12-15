@@ -3,6 +3,7 @@ from collections import Counter
 from itertools import chain
 from hashlib import sha256
 import json
+import re
 
 import era_audit
 import identity
@@ -10,6 +11,7 @@ import lexicon
 import memory
 import recall
 import world
+import story_arcs
 
 
 def short_label(value):
@@ -221,7 +223,8 @@ def impact(root, n, data):
         if not draft and len(versions) < 2 and not query.strip():
             raise ValueError('本章只有一版，修改后可比较，或填写关键词查后文')
         old = versions[0] if draft else versions[-1]
-        rows = [dict(r) for r in db.execute('SELECT n,facts FROM current ORDER BY n')]
+        rows = [dict(r) for r in db.execute('SELECT n,id,facts FROM current ORDER BY n')]
+        manual = story_arcs.manual_links(db)
         parts = memory.volumes(db)
         later = db.execute('SELECT n,body FROM current WHERE n>? ORDER BY n', (n,)).fetchall()
 
@@ -238,6 +241,21 @@ def impact(root, n, data):
             if conflict:
                 conflicts.add(chapter)
             reasons.setdefault(chapter, []).append(f'新增提示 · {kind} · {message}')
+    parents = {}
+    if changed or body != old['body']:
+        timeline = [dict(chapter=r['n'], **json.loads(old['facts'] if r['n'] == n else r['facts'])) for r in rows]
+        current_ids = {r['n']: r['id'] for r in rows}
+        edges = story_arcs.dependencies(timeline, current_ids, manual)
+        if changed:
+            updated = [dict(chapter=n, **facts) if r['chapter'] == n else r for r in timeline]
+            edges = chain(edges, story_arcs.dependencies(updated, current_ids, []))
+        passages = set()
+        if body != old['body']:
+            def sentences(text):
+                return Counter(re.split(r'[。！？!?\n]+', text))
+            left, right = sentences(old['body']), sentences(body)
+            passages = (left - right).keys() | (right - left).keys()
+        parents = story_arcs.downstream(edges, n, changed, passages)
     terms = set(query.split())
     for group, key in changed:
         if key:
@@ -267,6 +285,8 @@ def impact(root, n, data):
     for row, saved in zip((r for r in rows if r['n'] > n), later):
         chapter, text = row['n'], saved['body']
         notes = reasons.get(chapter, [])
+        if chapter in parents:
+            notes.append(story_arcs.path_note(parents, chapter))
         following = json.loads(row['facts'])
         for (group, key), value in fact_keys(following).items():
             if ((groups.get(group,group), key) in changed_keys or
@@ -292,7 +312,7 @@ def impact(root, n, data):
         if match:
             notes.append(f'原文提及「{short_label(match)}」 · ' + text[max(0,pos-20):pos+40])
         if notes:
-            hits.append(dict(chapter=chapter, line=following.get('故事线','主线'), reasons=notes, title=match, level=level))
+            hits.append(dict(chapter=chapter, line=following.get('故事线','主线'), reasons=notes, title=match, level=level, causal=chapter in parents))
     hits.sort(key=lambda hit: levels.index(hit['level']))
     common = sum(hit['level'] == '常见字词' for hit in hits)
     if common and data.get('showCommon') is not True:

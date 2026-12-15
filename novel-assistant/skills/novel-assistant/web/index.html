@@ -180,7 +180,7 @@
 <div class="pack-controls" id="ledger-tabs"></div>
 <div id="ledger-work">
 <div class="pack-controls"><input type="search" id="ledger-search" aria-label="搜索全书记忆" placeholder="搜索人物、物品、内容或章号"><select id="ledger-filter" aria-label="筛选记忆"></select><span id="ledger-count"></span></div>
-<p id="ledger-help"></p><div id="ledger-results"></div></div>
+<p id="ledger-help"></p><div class="pack-controls" id="arc-tools" hidden></div><div id="ledger-results"></div></div>
 <div id="ledger-detail" hidden></div><p id="ledger-info" role="status"></p>
 </dialog>
 <dialog id="organize-panel" aria-labelledby="organize-title">
@@ -199,7 +199,7 @@
 <div class="style-head"><h2 id="impact-title">改稿影响</h2><button id="impact-close">关闭</button></div>
 <p>对比草稿与正式稿。内容相同时对比最近两个版本。仅扫描已保存的后文，字词重合供参考。</p>
 <form id="impact-form"><input id="impact-query" aria-label="后文关键词" placeholder="关键词或完整编号，空格分隔"><button class="primary">重新分析</button></form>
-<div class="impact-options"><label>筛选 <select id="impact-level"><option value="">全部结果</option><option>冲突</option><option>新增提示</option><option>关联记录</option><option>字词</option></select></label>
+<div class="impact-options"><label>筛选 <select id="impact-level"><option value="">全部结果</option><option>冲突</option><option>新增提示</option><option>关联记录</option><option>因果链</option><option>字词</option></select></label>
 <label><input type="checkbox" id="impact-common">显示常见字词</label></div>
 <p id="impact-info" role="status"></p><div id="impact-results"></div>
 </dialog>

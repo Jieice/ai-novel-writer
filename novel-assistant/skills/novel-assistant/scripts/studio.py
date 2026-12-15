@@ -14,6 +14,7 @@ import era_audit
 import continuity
 import organize
 import story_ledger
+import story_arcs
 import identity
 import recorder
 import team
@@ -264,6 +265,8 @@ def dispatch(root, data, models=None):
         return continuity.preview(root, n, data['facts'])
     if op == 'audit':
         return continuity.audit(root)
+    if op in ('cause_save', 'cause_delete'):
+        return story_arcs.set_link(root, data)
     if op == 'ledger':
         return story_ledger.catalog(root)
     if op in ('ledger_source', 'ledger_pin'):

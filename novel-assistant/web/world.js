@@ -19,7 +19,7 @@ const guidance = {
   时间线:'故事线留空为主线。日期与相隔天数二选一。回忆不推进日期，穿越会重设当前线的时间和人物动态。',
   长篇记忆:'全书记忆跨卷共享，本卷记忆只用于本卷同一故事线。锁定后，即使超出字符目标也会保留。沿用原名更新或废弃，保存后从下一章起生效。',
   资产:'每项填本章净变化，首次填期初数量。收入用正数，支出用负数，统一单位。',
-  世界规则:'用「阿禾/能力/读心」登记能力。获得时在状态填已掌握，失去时填已失去。使用时在前提填已掌握，按本线章前状态核对。',
+  世界规则:'状态里用「剧情阶段」标记新阶段，用「阿禾/目标」记录人物目标。用「阿禾/能力/读心」登记能力。获得时在状态填已掌握，失去时填已失去。使用时在前提填已掌握，按本线章前状态核对。',
   物品:'每件物品用固定标记区分。本章变化填持有人或状态，转手时沿用原标记。数量增减另记在资产。',
   势力:'用地域或源流区分同名势力。本章变化可填掌门、阵营或存续状态。',
   地点:'用地区等固定标记区分同名地点。改名、易主或重建时保留档案名，在本章变化中写明。',
@@ -708,7 +708,7 @@ function analyzeImpact() {
       const report = await api('impact',{facts,body:el('body').value,query:el('impact-query').value,
         showCommon:el('impact-common').checked})
       const level = el('impact-level').value
-      const hits = report.hits.filter(hit => !level || hit.level === level || (level === '字词' && hit.level === '常见字词'))
+      const hits = report.hits.filter(hit => !level || (level === '因果链' && hit.causal) || hit.level === level || (level === '字词' && hit.level === '常见字词'))
       put('impact-info','第' + page.number + '章 · v' + report.base + ' → ' + (report.draft ? '当前草稿' : 'v' + page.revision) +
         ' · 已查后文 ' + report.scanned + ' 章，建议核对 ' + hits.length + ' 章。' +
         (report.common && !el('impact-common').checked ? '已收起仅匹配常见字词的 ' + report.common + ' 章。' : ''))

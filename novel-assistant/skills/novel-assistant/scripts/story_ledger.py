@@ -6,6 +6,7 @@ import identity
 import memory
 import organize
 import recall
+import story_arcs
 
 
 LINKS = ('真名', '化名', '前世', '转世', '伪装身份', '伪装')
@@ -78,6 +79,8 @@ def has_pins(db):
 def catalog(root):
     with memory.database(root) as db:
         report = memory.overview(db)
+        manual = story_arcs.manual_links(db)
+        volumes = memory.volumes(db)
         rows = list(db.execute('SELECT n,id,body FROM current ORDER BY n'))
         versions = {r['n']: r['id'] for r in rows}
         pins = set()
@@ -150,7 +153,9 @@ def catalog(root):
     for finding in report['findings']:
         n = finding['chapter']
         flag('冲突' if finding['conflict'] else finding['kind'], finding['message'])
-    return dict(versions=versions, records=records, links=links, aliases=state['别名'],
+    return dict(causes=list(story_arcs.dependencies(timeline, versions, manual)),
+                growth=story_arcs.growth(timeline, records), digest=story_arcs.digest(timeline, rows, volumes),
+                versions=versions, records=records, links=links, aliases=state['别名'],
                 items=list(items.values()), clues=list(clues.values()), issues=issues)
 
 
