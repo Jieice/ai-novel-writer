@@ -2,6 +2,7 @@
 from collections import defaultdict, deque
 import json
 import re
+from uuid import uuid4
 
 import book_notebook
 import identity
@@ -39,6 +40,69 @@ def set_link(root, data):
             db.execute("INSERT OR REPLACE INTO notebook(scope,id,rev,value) VALUES('cause',?,1,?)",
                        (key, recall.encoded(item)))
     return dict(ok=True)
+
+
+def convergence_rows(db, versions):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notebook'").fetchone():
+        return []
+    rows = []
+    for row in db.execute("SELECT id,rev,value FROM notebook WHERE scope='convergence' ORDER BY rowid DESC"):
+        item = json.loads(row['value'])
+        stale = any(versions.get(source['chapter']) != source['version'] for source in item['sources'])
+        rows.append(dict(id=row['id'], rev=row['rev'], title=item['title'], target=item['target'],
+                         target_line=item['target_line'], note=item['note'], sources=item['sources'], stale=stale))
+    return rows
+
+
+def set_convergence(root, data):
+    operation = data.get('op')
+    if operation not in ('convergence_save', 'convergence_delete'):
+        raise ValueError('汇合规划操作无效')
+    key = data.get('id')
+    if key is not None and (not isinstance(key, str) or not key.strip()):
+        raise ValueError('汇合规划编号无效')
+    with memory.database(root) as db:
+        book_notebook.ensure_table(db)
+        row = db.execute("SELECT rev,value FROM notebook WHERE scope='convergence' AND id=?", (key,)).fetchone() if key else None
+        if (key and not row) or (row and row['rev'] != data.get('rev')):
+            raise ValueError('汇合规划已变化，请刷新后重新核对')
+        before = json.loads(row['value']) if row else None
+        if before != data.get('before'):
+            raise ValueError('汇合规划已变化，请刷新后重新核对')
+        if operation == 'convergence_delete':
+            if not row:
+                raise ValueError('汇合规划已删除，请刷新记忆中心')
+            db.execute("DELETE FROM notebook WHERE scope='convergence' AND id=?", (key,))
+            return dict(ok=True)
+        title = book_notebook.text(data.get('title'), True).strip()
+        note = book_notebook.text(data.get('note'), True).strip()
+        target_line = book_notebook.text(data.get('target_line'), True).strip()
+        target = data.get('target')
+        sources = data.get('sources')
+        if type(target) is not int or not 1 <= target < 2**63 or not isinstance(sources, list) or not 2 <= len(sources) <= 8:
+            raise ValueError('汇合章须为正整数，并选择两到八个来源章节')
+        normalized, seen_chapters, seen_lines = [], set(), set()
+        for source in sources:
+            chapter = source.get('chapter') if isinstance(source, dict) else None
+            if type(chapter) is not int or not 0 < chapter < target or chapter in seen_chapters:
+                raise ValueError('来源章节必须已保存、早于汇合章且不能重复')
+            saved = db.execute('SELECT id,facts FROM current WHERE n=?', (chapter,)).fetchone()
+            if not saved or saved['id'] != source.get('version'):
+                raise ValueError('来源章节版本已变化，请刷新记忆中心并复核')
+            line = json.loads(saved['facts']).get('故事线', '主线').strip()
+            if line in seen_lines:
+                raise ValueError('每个来源须来自不同故事线')
+            seen_chapters.add(chapter)
+            seen_lines.add(line)
+            normalized.append(dict(chapter=chapter, line=line, version=saved['id']))
+        item = dict(title=title, target=target, target_line=target_line, note=note,
+                    sources=sorted(normalized, key=lambda source: source['chapter']))
+        key = key or uuid4().hex
+        rev = row['rev'] if row else 0
+        db.execute("INSERT INTO notebook(scope,id,rev,value) VALUES('convergence',?,?,?) "
+                   "ON CONFLICT(scope,id) DO UPDATE SET rev=excluded.rev,value=excluded.value",
+                   (key, rev + 1, json.dumps(item, ensure_ascii=False)))
+        return dict(id=key, rev=rev + 1)
 
 
 def dependencies(timeline, versions, links):
@@ -148,7 +212,8 @@ def growth(timeline, records):
     return list(trails.values())
 
 
-def digest(timeline, rows, volumes):
+def digest(timeline, rows, volumes, dates=()):
+    calendar = {e['chapter']: e['date'] for e in dates}
     groups, stages, open_clues = {}, {}, defaultdict(dict)
     for facts, row in zip(timeline, rows):
         n = facts['chapter']
@@ -173,7 +238,8 @@ def digest(timeline, rows, volumes):
         if not summary:
             text = next((s.strip() for s in row['body'].splitlines() if s.strip() and not s.strip().startswith('#')), '')
             summary = '原文开头 · ' + re.split(r'(?<=[。！？!?])', text, 1)[0][:100] if text else '暂无摘要'
-        group['chapters'].append(dict(n=n, summary=summary, mode=mode))
+        group['chapters'].append(dict(n=n, summary=summary, mode=mode, date=calendar.get(n),
+                                      clock=facts.get('时刻'), place=facts.get('地点'), people=list(facts.get('人物', {}))))
         if mode == '回忆':
             continue
         for name, value in facts.get('伏笔', {}).items():

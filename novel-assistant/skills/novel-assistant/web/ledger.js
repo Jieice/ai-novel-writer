@@ -7,6 +7,7 @@
     物品流转:'按章节显示全书共用的持有人或状态。在世界观的物品页填章前要求与本章变化，红色表示与已登记的章前状态不符。',
     伏笔管理:'查看全书线索和历次回收。重新埋入会重置期限，当前进度以最后保存的章号为准。',
     剧情因果:'自动匹配同线已登记的章前要求。可手动补充两章之间的缘由。改动起因章后，到「改稿影响」筛选因果链。',
+    多线汇合:'登记不同故事线走到汇合点前的状态和汇合章计划。记录随作品备份，不进入正文或写作记忆。来源章节修改后会提示复核。',
     人物成长:'按完整档案名和故事线追踪变化。回忆单列，穿越后重新起算。未确认身份的记录请到旧书体检核对。',
     分卷提要:'按卷、故事线和阶段整理已保存的摘要与事实。可在世界规则的状态中填写「剧情阶段」。下载包含全书各线，可能透露后文。',
     同章拆分:'选章后输入原档案全名。按条分配标记，留空保留原归属。跨章节批量改名请用档案整理。',
@@ -211,6 +212,63 @@
       button(item ? '确认当前版本' : '保存因果',()=>submit(false)))
     if (item) detail.append(button('解除登记',()=>submit(true)))
   }
+  function convergenceForm(item) {
+    showDetail(item ? '编辑多线汇合' : '规划多线汇合')
+    const chapters = book.digest.flatMap(group => group.chapters.map(chapter => ({
+      n:chapter.n,line:group.line,text:'第'+chapter.n+'章 · '+group.line+' · '+chapter.summary,
+      context:[chapter.mode,chapter.date,chapter.clock,chapter.place,
+        chapter.people.length && '登记人物 · '+chapter.people.join('、'),chapter.summary].filter(Boolean).join(' · ')
+    }))).sort((a,b)=>a.n-b.n)
+    if (new Set(chapters.map(chapter=>chapter.line)).size < 2) {
+      detail.append(node('p','至少保存两条不同故事线的章节后即可规划汇合。'))
+      return
+    }
+    const title=node('input',''), target=node('input',''), targetLine=node('input',''), note=node('textarea','')
+    title.placeholder='例如，港口会师'
+    target.type='number'; target.min='1'; target.step='1'
+    targetLine.placeholder='汇合后的故事线名称'
+    note.placeholder='写明各线带来的信息、人物、物件和必须保留的先后条件。此规划由作者确认。'
+    if (item) { title.value=item.title; target.value=item.target; targetLine.value=item.target_line; note.value=item.note }
+    else { target.value=String(chapters.at(-1).n+1); targetLine.value='主线' }
+    const sources=node('div','')
+    const addSource=selected=>{
+      if (sources.children.length>=8) return info('最多添加八条来源线。')
+      const select=node('select','')
+      select.setAttribute('aria-label','来源章节')
+      for (const chapter of chapters) select.add(new Option(chapter.text,chapter.n))
+      if (selected && chapters.some(chapter=>chapter.n===selected)) select.value=String(selected)
+      const row=node('div',''), context=node('p','')
+      select.onchange=()=>{ context.textContent=chapters[select.selectedIndex]?.context || '请重新选择来源章节' }
+      if (selected && !book.versions[selected]) select.selectedIndex=-1
+      select.onchange()
+      row.append(wrap(select,button('移除',()=>row.remove())),context)
+      sources.append(row)
+    }
+    if (item) item.sources.forEach(source=>addSource(source.chapter))
+    else {
+      const latestByLine = new Map(chapters.map(chapter=>[chapter.line,chapter]))
+      const defaults = [...latestByLine.values()].sort((a,b)=>a.n-b.n).slice(-2)
+      defaults.forEach(chapter=>addSource(chapter.n))
+    }
+    const before=item ? {title:item.title,target:item.target,target_line:item.target_line,note:item.note,sources:item.sources} : null
+    const submit=remove=>action(async()=>{
+      if (!remove && dirty) throw Error('请先保存当前草稿。')
+      const fields={id:item?.id,rev:item?.rev,before,title:title.value,target:Number(target.value),
+        target_line:targetLine.value,note:note.value,
+        sources:[...sources.querySelectorAll('select')].map(select=>({chapter:Number(select.value),version:book.versions[select.value]}))}
+      if (remove && !confirm('删除这条汇合规划？章节内容会保留。')) return
+      await api(remove?'convergence_delete':'convergence_save',fields)
+      book=await api('ledger'); choose('多线汇合')
+      info(remove?'汇合规划已删除。':'汇合规划已保存到本书。')
+    })
+    for (const [field,label] of [[title,'规划名称'],[target,'汇合章'],[targetLine,'汇合后故事线'],[note,'汇合条件与待解决事项']]) field.setAttribute('aria-label',label)
+    detail.append(node('p','按已保存章节记录各故事线的当前进度。汇合章可以是尚未创建的章节。'),
+      node('label','规划名称'),title,node('label','汇合章'),target,
+      node('label','汇合后故事线'),targetLine,node('label','来源章节，每条来源须来自不同故事线'),sources,
+      button('＋ 添加来源线',()=>addSource()),node('label','汇合条件与待解决事项'),note,
+      button(item?'保存并复核来源':'保存汇合规划',()=>submit(false)))
+    if (item) detail.append(button('删除规划',()=>submit(true)))
+  }
   function digestRows() {
     return book.digest.map(g=>{
       const title = [g.volume,g.line,g.stage,'第'+g.chapters[0].n+'章至第'+g.chapters.at(-1).n+'章'].join(' · ')
@@ -247,6 +305,16 @@
           if (e.manual) actions.append(button('核对登记',()=>causeForm(e.manual)))
           if (e.kind === '待复核') card.classList.add('ledger-warn')
           card.append(actions)
+        } else if (x.convergence) {
+          if (x.convergence.stale) card.classList.add('ledger-warn')
+          card.append(wrap(button(x.convergence.stale?'复核规划':'编辑规划',()=>convergenceForm(x.convergence)),
+            button('删除规划',()=>action(async()=>{
+              const item=x.convergence
+              if (!confirm('删除这条汇合规划？章节内容会保留。')) return
+              await api('convergence_delete',{id:item.id,rev:item.rev,
+                before:{title:item.title,target:item.target,target_line:item.target_line,note:item.note,sources:item.sources}})
+              book=await api('ledger'); choose('多线汇合')
+            }))))
         } else if (x.r) {
           const r = x.r, actions = wrap(sourceButton(r),button('打开原章',()=>jump(r.n)))
           if (r.path[0] !== '长篇记忆') actions.append(button('修正',()=>repair(r)))
@@ -291,7 +359,7 @@
     for (const b of el('ledger-tabs').children) b.setAttribute('aria-pressed',b.textContent === name)
     put('ledger-help',help[name])
     tools.replaceChildren()
-    tools.hidden = !['剧情因果','分卷提要'].includes(name)
+    tools.hidden = !['剧情因果','多线汇合','分卷提要'].includes(name)
     if (name === '同章拆分') {
       showDetail('同章拆分')
       const select = node('select',''), who = node('input','')
@@ -308,6 +376,11 @@
       if (Object.keys(book.versions).length >= 2) tools.append(button('登记因果',()=>causeForm()))
       else tools.append(node('span','至少保存两章后可登记。'))
       rows = book.causes.map(edge=>({edge,kind:edge.kind,title:'第'+edge.start+'章 → 第'+edge.end+'章 · '+edge.kind+' · '+edge.note}))
+    } else if (name === '多线汇合') {
+      if (Object.keys(book.versions).length >= 2) tools.append(button('规划汇合点',()=>convergenceForm()))
+      rows = book.convergence.map(item=>({convergence:item,kind:item.stale?'待复核':'规划中',
+        title:item.title+' · '+item.sources.map(source=>'第'+source.chapter+'章 '+source.line).join(' + ')+' → 第'+item.target+'章 '+item.target_line,
+        summary:item.note+(item.stale?' · 来源章节已变更，请复核并保存。':'' )}))
     } else if (name === '人物成长') {
       rows = book.growth.map(t=>{
         const history = t.steps.map(s=>{

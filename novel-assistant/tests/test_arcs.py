@@ -65,6 +65,37 @@ class ArcTest(unittest.TestCase):
         self.call('cause_delete', before=item, **dict(fields, versions=[v,b]))
         self.assertFalse(self.call('impact', revision=v, body='离开村庄。', facts={})['hits'])
 
+    def test_convergence_requires_distinct_lines_and_tracks_source_versions(self):
+        self.save(1, {'故事线': '东线', '摘要': '离开村庄'})
+        east = self.save(2, {'故事线': '东线', '摘要': '拿到密信'})
+        third = self.save(3, {'故事线': '东线', '摘要': '赶往港口'})
+        west = self.save(4, {'故事线': '西线', '摘要': '找到旧地图'})
+        fields = dict(title='港口会师', target=8, target_line='主线', note='密信与地图需同时送达。',
+                      sources=[dict(chapter=2, version=east), dict(chapter=4, version=west)])
+        saved = self.call('convergence_save', **fields)
+        item = self.call('ledger')['convergence'][0]
+        self.assertFalse(item['stale'])
+        self.assertEqual([source['line'] for source in item['sources']], ['东线', '西线'])
+        self.assertNotIn('港口会师', str(memory.context(self.root, 8)))
+        with self.assertRaisesRegex(ValueError, '不同故事线'):
+            self.call('convergence_save', **dict(fields, sources=[dict(chapter=2, version=east), dict(chapter=3, version=third)]))
+        changed = self.call('save', 4, facts={'故事线': '西线', '摘要': '找到地图'}, body='海风渐起。', revision=west)
+        self.assertTrue(self.call('ledger')['convergence'][0]['stale'])
+        with self.assertRaisesRegex(ValueError, '来源章节版本'):
+            self.call('convergence_save', **fields)
+        fields['sources'][1]['version'] = changed['revision']
+        item = self.call('ledger')['convergence'][0]
+        self.call('convergence_save', id=item['id'], rev=item['rev'],
+                  before={k:item[k] for k in ('title','target','target_line','note','sources')}, **fields)
+        item = self.call('ledger')['convergence'][0]
+        self.assertFalse(item['stale'])
+        backup = self.root.parent / '汇合恢复'
+        archives.recover(Path(archives.backup(self.root)), backup)
+        self.assertEqual(dispatch(backup, dict(op='ledger', n=1))['convergence'][0]['title'], '港口会师')
+        self.call('convergence_delete', id=item['id'], rev=item['rev'],
+                  before={k:item[k] for k in ('title','target','target_line','note','sources')})
+        self.assertFalse(self.call('ledger')['convergence'])
+
     def test_premise_boundaries(self):
         self.save(1, {'状态': {'灯': '亮'}})
         self.save(2, {'故事线': '支线', '前提': {'灯': '亮'}})
@@ -130,3 +161,44 @@ class ArcTest(unittest.TestCase):
         self.save(2, {'规则前提': {'城门':'开'}})
         self.assertFalse(self.call('impact', revision=a, facts=facts, body='天晴。城门开了。')['hits'])
         self.assertTrue(self.call('impact', revision=a, facts=facts, body='下雨。')['hits'][0]['causal'])
+
+    def test_trial_replays_later_premises_without_writing(self):
+        facts = {'规则': {'渡符': '一人'}, '状态': {'阿禾/能力/渡河': '已掌握'}, '收支': {'渡符': 1}}
+        rev = self.save(1, facts)
+        self.save(2, {'规则前提': {'渡符': '一人'}, '前提': {'阿禾/能力/渡河': '已掌握'}, '收支': {'渡符': -1}})
+        self.save(3, {'故事线': '西线', '规则前提': {'渡符': '两人'}})
+        trial = self.call('rule_simulate', facts={'规则': {'渡符': '两人'}, '状态': {'阿禾/能力/渡河': '已失去'}})
+        self.assertEqual(trial['affected'], [2, 3])
+        self.assertEqual([item['chapter'] for item in trial['resolved']], [3])
+        self.assertEqual({item['key'] for item in trial['changes']}, {'渡符', '阿禾/能力/渡河'})
+        self.assertEqual(len(trial['added']), 3)
+        self.assertEqual(self.call('load')['revision'], rev)
+        self.assertFalse(self.call('rule_simulate', facts=facts)['changes'])
+
+    def test_compression_boundaries(self):
+        import memory_compress as compress
+        self.save(1, {'摘要': '前卷秘密'})
+        self.save(2, {'摘要': '相识', '状态': {'剧情阶段': '相识'}})
+        self.save(3, {'故事线': '西线', '摘要': '西线秘密'})
+        self.save(4, {'状态': {'剧情阶段': '出海'}, '长篇记忆': [dict(范围='本卷', 名称='旧事', 内容='上船', 操作='保留')]}, '风起。隐藏原文')
+        self.save(5, {'摘要': '后文秘密'})
+        self.call('save_volumes', before=[], volumes=[dict(first=2,title='渡口')])
+        def packet(scope, start=None, end=None):
+            return compress.build_materials(self.root, 5, scope, '主线', start, end)
+        stage = packet('阶段')[0]
+        self.assertIn('风起。', str(stage))
+        self.assertNotIn('隐藏原文', str(stage))
+        self.assertEqual([r['章号'] for r in stage['章节记录']], [4])
+        volume = packet('本卷')[0]
+        self.assertEqual([r['章号'] for r in volume['章节记录']], [2, 4])
+        self.assertNotIn('秘密', str(volume))
+        self.assertIn('本卷记忆变更', str(packet('全书')[0]))
+        self.assertNotIn('上船', str(packet('全书', 2, 3)[0]))
+        self.assertEqual(packet('全书')[2], 4)
+        with patch.object(compress, 'MAX_MATERIAL', 350):
+            material, span, _, truncated = packet('全书')
+            self.assertTrue(truncated)
+            self.assertEqual(span[-1], 4)
+            self.assertLessEqual(len(compress.recall.encoded(material)), 350)
+        with patch.object(compress, 'MAX_MATERIAL', 10), self.assertRaises(ValueError):
+            packet('本卷')

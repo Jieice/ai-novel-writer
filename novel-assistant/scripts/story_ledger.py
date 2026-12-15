@@ -86,6 +86,7 @@ def catalog(root):
         pins = set()
         if has_pins(db):
             pins = set(map(tuple, db.execute('SELECT revision,path FROM source_pins JOIN current ON id=revision')))
+        convergence = story_arcs.convergence_rows(db, versions)
     timeline = report['timeline']
     state = report['state']
     people = set(state['人物'])
@@ -153,8 +154,8 @@ def catalog(root):
     for finding in report['findings']:
         n = finding['chapter']
         flag('冲突' if finding['conflict'] else finding['kind'], finding['message'])
-    return dict(causes=list(story_arcs.dependencies(timeline, versions, manual)),
-                growth=story_arcs.growth(timeline, records), digest=story_arcs.digest(timeline, rows, volumes),
+    return dict(causes=list(story_arcs.dependencies(timeline, versions, manual)), convergence=convergence,
+                growth=story_arcs.growth(timeline, records), digest=story_arcs.digest(timeline, rows, volumes, report['dates']),
                 versions=versions, records=records, links=links, aliases=state['别名'],
                 items=list(items.values()), clues=list(clues.values()), issues=issues)
 

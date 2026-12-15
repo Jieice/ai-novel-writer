@@ -105,6 +105,44 @@ def preview(root, n, facts):
                              volumes=memory.volumes(db))
 
 
+def simulate_rules(root, n, facts):
+    """只在内存中用假设事实替换第 n 章并重放全书，对比变更前后的冲突与规则状态，不写库。"""
+    memory.validate(facts)
+    line = facts.get('故事线', '主线').strip()
+    with memory.database(root) as db:
+        volumes = memory.volumes(db)
+        saved = list(db.execute('SELECT n,facts FROM current ORDER BY n'))
+    before = memory.replay(saved, storyline=line, volumes=volumes)
+    trial = [row for row in saved if row['n'] != n]
+    trial.append(dict(n=n, facts=recall.encoded(facts)))
+    trial.sort(key=lambda row: row['n'])
+    after = memory.replay(trial, storyline=line, volumes=volumes)
+
+    def difference(left, right):
+        def key(item):
+            return item['chapter'], item['kind'], item['conflict'], item['message']
+        remaining = Counter(map(key, right['findings']))
+        for item in left['findings']:
+            signature = key(item)
+            if remaining[signature]:
+                remaining[signature] -= 1
+            else:
+                yield item
+
+    added = list(difference(after, before))
+    resolved = list(difference(before, after))
+    unchanged = len(before['findings']) - len(resolved)
+    changes = []
+    for group in ('规则', '状态', '余额'):
+        left, right = before['state'][group], after['state'][group]
+        for name in sorted(left.keys() | right.keys()):
+            if left.get(name) != right.get(name):
+                changes.append(dict(group=group, key=name, before=left.get(name), after=right.get(name)))
+    affected = sorted({item['chapter'] for item in added} | {item['chapter'] for item in resolved})
+    return dict(chapter=n, added=added, resolved=resolved, unchanged=unchanged, affected=affected,
+                changes=changes, before_total=len(before['findings']), after_total=len(after['findings']))
+
+
 def audit(root):
     book = str(root.resolve())
     with lexicon.storage() as db:

@@ -25,6 +25,7 @@ import drafts
 import book_notebook
 import book_metrics
 import memory as m
+import memory_compress
 import model_api as ai
 import slang
 import lexicon
@@ -263,10 +264,14 @@ def dispatch(root, data, models=None):
         return dict(ok=True)
     if op == 'world':
         return continuity.preview(root, n, data['facts'])
+    if op == 'rule_simulate':
+        return continuity.simulate_rules(root, n, data['facts'])
     if op == 'audit':
         return continuity.audit(root)
     if op in ('cause_save', 'cause_delete'):
         return story_arcs.set_link(root, data)
+    if op in ('convergence_save', 'convergence_delete'):
+        return story_arcs.set_convergence(root, data)
     if op == 'ledger':
         return story_ledger.catalog(root)
     if op in ('ledger_source', 'ledger_pin'):
@@ -403,6 +408,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(413)
             data = json.loads(self.rfile.read(length), object_pairs_hook=identity.unique)
             if data.get('op') in ('scenario_cast', 'scenario_preview', 'scenario_run',
+                                  'memory_compress_preview', 'memory_compress_run',
                                   'team_save', 'team_preview', 'team_review', 'write', 'outline_generate',
                                    'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
@@ -411,6 +417,9 @@ class Handler(BaseHTTPRequestHandler):
                     if data['op'] in ('scenario_cast', 'scenario_preview', 'scenario_run'):
                         return self.reply(scenarios.simulate(self.server.root, data, self.server.models,
                                                              self.server.write_timeout))
+                    if data['op'] in ('memory_compress_preview', 'memory_compress_run'):
+                        return self.reply(memory_compress.compress(self.server.root, data, self.server.models,
+                                                                   self.server.write_timeout))
                     if data['op'] == 'team_save':
                         return self.reply(team.save(self.server.root, data, self.server.models))
                     if data['op'] in ('team_preview', 'team_review'):

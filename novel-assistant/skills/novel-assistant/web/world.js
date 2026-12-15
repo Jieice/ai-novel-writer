@@ -133,7 +133,10 @@ function buildEditor(facts) {
     if (tab === '长篇记忆') {
       const entries = node('div',''), add = node('button','＋ 添加记忆')
       entries.className = 'entries'
-      pane.append(entries,add)
+      const compress = node('button','压缩前文记忆')
+      compress.id = 'open-compress'
+      compress.onclick = () => openCompression(pane)
+      pane.append(compress,entries,add)
       add.onclick = () => addNote(pane).querySelector('input').focus()
       for (const item of facts.长篇记忆 || []) addNote(pane,item)
       if (!entries.childElementCount) addNote(pane)
@@ -394,6 +397,98 @@ function updateWorld(apply) {
 }
 el('world-preview').onclick = () => updateWorld(false)
 el('world-apply').onclick = () => updateWorld(true)
+el('world-trial').onclick = () => run(async () => {
+  try {
+    const result = await api('rule_simulate',{facts:{...await readWorld(),摘要:el('summary').value}})
+    const list = el('trial-results')
+    list.replaceChildren(node('strong','第'+result.chapter+'章 · 提示 '+result.before_total+' → '+result.after_total+' 条'))
+    for (const [label,items] of [['新增',result.added],['消除',result.resolved]]) {
+      list.append(node('h2',label+' · '+items.length))
+      for (const item of items) list.append(node('p','第'+item.chapter+'章 · '+item.kind+' · '+item.message))
+    }
+    list.append(node('h2','书末变化 · '+result.changes.length))
+    for (const item of result.changes) list.append(node('p',item.group+' · '+item.key+' · '+
+      (item.before ?? '未登记')+' → '+(item.after ?? '未登记')))
+    el('trial-panel').showModal()
+    el('trial-panel').scrollTop = 0
+  } catch(e) { put('world-info',e.message) }
+})
+el('trial-close').onclick = () => el('trial-panel').close()
+
+function openCompression(pane) {
+  const field = key => el('compress-'+key)
+  const panel = field('panel'), model = field('model'), list = field('results')
+  const line = el('world-editor').querySelector('[data-key="故事线"]').value.trim() || '主线'
+  const info = text => put('compress-info',text)
+  let preview
+  function reset() {
+    preview = null
+    field('preview').hidden = field('run').hidden = true
+    field('preview').textContent = ''
+    list.replaceChildren()
+    const profile = selectedProfile(model.value)
+    put('compress-destination',!model.value ? '请先在模型设置添加配置。' :
+      profile ? profile.model+' · '+profile.url : '本地命令，数据去向由命令决定。')
+    info('核对材料不调用模型。')
+  }
+  function request() {
+    const number = key => field(key).value === '' ? null : Number(field(key).value)
+    return {scope:field('scope').value,storyline:line,start:number('start'),end:number('end'),
+      model:model.value,profileRevision:selectedProfile(model.value)?.revision}
+  }
+  const work = fn => run(async()=>{
+    try { await fn() } catch(e) { info(e.message) }
+  })
+  put('compress-line','第'+page.number+'章之前 · '+line+' · 作者视角，修改条件或关闭窗口会清空未选用的候选。')
+  model.replaceChildren(...page.models.map(name=>new Option(name,name)))
+  model.value = roleModel('记录员')
+  field('scope').value = '本卷'
+  field('start').value = field('end').value = ''
+  field('start').max = field('end').max = page.number-1
+  panel.oninput = reset
+  panel.oncancel = e => { if (busy) e.preventDefault() }
+  field('close').onclick = () => panel.close()
+  field('check').onclick = () => work(async()=>{
+    reset()
+    preview = await api('memory_compress_preview',request())
+    put('compress-preview',JSON.stringify(preview.materials,null,2))
+    field('preview').hidden = field('run').hidden = false
+    info((preview.truncated ? '超出上限，仅保留最近记录，可分批整理。' : '')+
+      '第'+preview.range.join('至第')+'章，共'+preview.count+'章，'+preview.characters+'字符。')
+    field('run').scrollIntoView({block:'nearest'})
+  })
+  field('run').onclick = () => work(async()=>{
+    if (!preview) return
+    const {base,stamp,materials} = preview
+    preview = null
+    field('run').hidden = true
+    info('正在整理前文…')
+    const {entries} = await api('memory_compress_run',{...request(),base,stamp})
+    for (const item of entries) {
+      const card = node('section',''), add = node('button','加入本章表单')
+      const old = Object.hasOwn(materials.已有有效记忆,item.名称) && materials.已有有效记忆[item.名称]
+      card.append(node('strong',item.名称),node('b',item.范围+' · '+item.操作),node('p',item.内容))
+      if (old) card.append(node('p','原记录 · 第'+old.来源章+'章 · '+old.内容))
+      add.onclick = () => {
+        const duplicate = [...pane.querySelectorAll('.world-row')].some(row =>
+          row.querySelector('[data-key="范围"]').value === item.范围 && row.querySelector('[data-key="名称"]').value.trim() === item.名称)
+        if (duplicate) return info('本章表单已有同名记忆，请返回核对。')
+        addNote(pane,item)
+        markWorld()
+        add.disabled = true
+        add.textContent = '已加入本章表单'
+        info('返回长篇记忆核对后，应用到草稿并保存版本。')
+      }
+      card.append(add)
+      list.append(card)
+    }
+    info('请逐条核对，留意同名覆盖、锁定和废弃。')
+    list.scrollIntoView({block:'nearest'})
+  })
+  reset()
+  panel.showModal()
+  panel.scrollTop = 0
+}
 function discardWorld() {return !changed || confirm('放弃尚未应用的设定？')}
 el('world-close').onclick = () => {if (discardWorld()) worldPanel.close()}
 worldPanel.oncancel = e => {if (busy || !discardWorld()) e.preventDefault()}

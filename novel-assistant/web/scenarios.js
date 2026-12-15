@@ -3,8 +3,9 @@
   const field = key => el('scenario-' + key)
   const info = text => put('scenario-info',text)
   const actorFields = ['custom','goal','trait','links','observed']
-  let scene, mode, preview, selection, route, session, plans = [], reactions = []
+  let scene, mode, preview, selection, route, session, trials = [], plans = [], reactions = []
   const planning = () => mode === '剧情推演'
+  const testing = () => mode === '规则推演'
   function work(fn) {
     run(async () => {
       try { await fn() } catch(e) { put(panel.open ? 'scenario-info' : 'notice',e.message) }
@@ -16,9 +17,9 @@
     put('scenario-preview','')
     const item = selectedProfile(model.value)
     const address = !model.value ? '请先在模型设置添加配置' : item ? item.model + ' · ' + item.url : '本地命令，去向由命令决定'
-    put('scenario-destination',address + '。' + (planning() ? '只发困境、限制和勾选的选段。' :
+    put('scenario-destination',address + '。' + (testing() ? '只发选入或手填的规则、假设和边界条件。' : planning() ? '只发困境、限制和勾选的选段。' :
       '只发人物称呼、章前已知事项和上方填写的材料。不会自动发送作者的困境或其他路线。'))
-    info(planning() || !route ? '核对时不调用模型。' : '当前路线 · ' + route.title + '。请核对眼前见闻。')
+    info(testing() || planning() || !route ? '核对时不调用模型。' : '当前路线 · ' + route.title + '。请核对眼前见闻。')
   }
   function changeActor() {
     for (const key of actorFields) field(key).value = ''
@@ -49,16 +50,18 @@
   function show(next) {
     mode = next
     field('author').hidden = !planning()
-    field('person').hidden = planning()
+    field('person').hidden = mode !== '人物模拟'
+    field('rules-panel').hidden = !testing()
+    field('rule').setAttribute('aria-pressed',testing())
     field('plan').setAttribute('aria-pressed',planning())
-    field('act').setAttribute('aria-pressed',!planning())
+    field('act').setAttribute('aria-pressed',mode === '人物模拟')
     reset()
     renderResults()
   }
   function renderResults() {
     const list = field('results')
     list.replaceChildren()
-    for (const item of (planning() ? plans : reactions)) {
+    for (const item of (testing() ? trials : planning() ? plans : reactions)) {
       const card = node('section','')
       card.append(node('strong',item.title))
       for (const [key,value] of Object.entries(item.content)) {
@@ -68,7 +71,7 @@
       save.disabled = !!item.saved
       save.onclick = () => work(async () => {
         const content = [item.source,...Object.entries(item.content).map(([k,v]) => k + ' · ' + v)].join('\n')
-        await api('material_save',{kind:planning() ? '灵感' : '人物',title:item.title,
+        await api('material_save',{kind:mode === '人物模拟' ? '人物' : '灵感',title:item.title,
           tags:'推演假设 第' + page.number + '章 ' + scene.line,content})
         item.saved = true
         renderResults()
@@ -108,6 +111,10 @@
       route = null
       plans = []
       reactions = []
+      trials = []
+      field('rules').value = field('question').value = field('boundary').value = ''
+      field('pick').replaceChildren(...scene.rules.map(text=>new Option(text,text)))
+      field('rule-options').hidden = !scene.rules.length
       field('event').value = field('constraint').value = ''
       const names = Object.keys(scene.cast)
       actor.replaceChildren(...names.map(n => new Option(n,n)), new Option('独立假设',''))
@@ -126,10 +133,17 @@
   actor.onchange = changeActor
   field('plan').onclick = () => show('剧情推演')
   field('act').onclick = () => show('人物模拟')
+  field('rule').onclick = () => show('规则推演')
+  field('add').onclick = () => {
+    const rules = field('rules')
+    rules.value = [...new Set([...rules.value.split('\n'),field('pick').value])].filter(Boolean).join('\n')
+    reset()
+  }
   function request() {
     if (!model.value) throw Error('请先在模型设置里添加或选择可用模型。')
     const data = {mode,model:model.value,profileRevision:selectedProfile(model.value)?.revision,
       base:scene.base,line:scene.line,narration:scene.narration}
+    if (testing()) return {...data,rules:field('rules').value,question:field('question').value,constraint:field('boundary').value}
     if (planning()) return {...data,event:field('event').value,constraint:field('constraint').value,
       excerpt:field('excerpt').checked ? selection : ''}
     return {...data,actor:actor.value,...Object.fromEntries(actorFields.map(k => [k,field(k).value]))}
@@ -147,9 +161,12 @@
     if (planning() && plans.some(p => !p.saved) && !confirm('成功后将替换当前三条路线，继续吗？')) return
     const data = request(), {stamp,materials} = preview
     reset()
-    info('正在' + (planning() ? '推演三条路线' : '模拟人物反应') + '…')
+    info('正在' + (testing() ? '推演规则' : planning() ? '推演三条路线' : '模拟人物反应') + '…')
     const {result} = await api('scenario_run',{...data,stamp})
-    if (planning()) {
+    if (testing()) {
+      trials.unshift({title:materials.假设情境,source:'规则推演 · '+scene.line,
+        content:{规则:materials.世界规则,边界:materials.边界条件,...result}})
+    } else if (planning()) {
       plans = result.map((row,i) => ({title:['甲','乙','丙'][i] + ' · ' + row.选择,
         source:'困境 · ' + materials.困境,content:{结果:row.结果,代价:row.代价,后续:row.后续,表象:row.表象}}))
       if (route) field('observed').value = ''

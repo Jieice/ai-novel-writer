@@ -99,6 +99,56 @@ class ProfilesTest(unittest.TestCase):
         self.assertEqual(len(self.model.calls), 1)
         self.assertFalse(self.post('load', n=3)['body'])
 
+    def test_rules_send_only_selected_materials(self):
+        self.post('save', n=1, revision=0, body='隐情', facts={'规则': {'渡符': '一人', '隐藏规则': '隐情'}})
+        data, snapshot = self.scenario(n=2, mode='规则推演', rules='渡符限一人', question='能否同行', event='隐情')
+        self.assertIn('规则 · 渡符 · 一人', snapshot['rules'])
+        self.assertFalse(self.post('scenario_cast', n=2, revision=0, line='主线', narration='回忆')['rules'])
+        preview = self.post('scenario_preview', **data)
+        self.assertFalse(self.model.calls)
+        self.assertNotIn('隐情', str(preview))
+        self.model.text = json.dumps(dict(结论='不能', 依据='限一人', 漏洞='无', 代价='再找一枚', 连锁='延误'))
+        result = self.post('scenario_run', stamp=preview['stamp'], **data)
+        self.assertEqual(result['result']['结论'], '不能')
+        self.assertEqual(json.loads(self.model.calls[0][2]['messages'][1]['content']), preview['materials'])
+
+    def test_compress_preview_run_and_perspective(self):
+        self.post('save', n=1, revision=0, body='隐藏原文', facts={'摘要': '出发', '人物': {'阿禾': {'身份': '船工'}}})
+        data, _ = self.scenario(n=2, scope='全书')
+        preview = self.post('memory_compress_preview', **data)
+        self.assertFalse(self.model.calls)
+        self.assertNotIn('隐藏原文', str(preview))
+        data.update(stamp=preview['stamp'])
+        with self.assertRaises(HTTPError) as error:
+            self.post('memory_compress_run', **dict(data, scope='本卷'))
+        error.exception.close()
+        self.assertFalse(self.model.calls)
+        entries = [dict(范围='全书', 名称='航向', 内容='渡口密约', 操作='锁定')]
+        self.model.text = json.dumps(entries)
+        self.assertEqual(self.post('memory_compress_run', **data)['entries'], entries)
+        self.assertEqual(json.loads(self.model.calls[0][2]['messages'][1]['content']), preview['materials'])
+        self.assertEqual(self.post('load', n=2)['revision'], 0)
+        self.post('save', n=2, revision=0, body='渡船', facts={'长篇记忆': entries})
+        for who in ('', '阿禾'):
+            result = self.post('memory_preview', n=3, mode='续写', model='本机', perspective=who)
+            self.assertEqual('渡口密约' in result['raw'], not who)
+
+    def test_compress_rejects_invalid_reply_and_changed_source(self):
+        rev = self.post('save', n=1, revision=0, body='出发', facts={})['revision']
+        data, _ = self.scenario(n=2, scope='本卷')
+        data['stamp'] = self.post('memory_compress_preview', **data)['stamp']
+        entry = dict(范围='本卷', 名称='航向', 内容='出发', 操作='保留')
+        for entries in ([], [dict(entry, 范围='全书')], [entry, entry]):
+            self.model.text = json.dumps(entries)
+            with self.assertRaises(HTTPError) as error:
+                self.post('memory_compress_run', **data)
+            error.exception.close()
+        self.post('save', n=1, revision=rev, body='返回', facts={})
+        with self.assertRaises(HTTPError) as error:
+            self.post('memory_compress_run', **data)
+        error.exception.close()
+        self.assertEqual(len(self.model.calls), 3)
+
     def test_scenario_three_routes_and_invalid_output(self):
         data, _ = self.scenario(mode='剧情推演', event='只剩一张票', body='未选正文', actor='小林')
         preview = self.post('scenario_preview', **data)

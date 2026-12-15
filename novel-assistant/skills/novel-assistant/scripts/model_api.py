@@ -93,7 +93,7 @@ def complete(item, packet, timeout, *, usage=None):
         headers['Authorization'] = 'Bearer ' + item.key
     if packet is None:
         messages = [dict(role='user', content='请只回复 OK。')]
-    elif packet['模式'] in ('协作审稿', '剧情推演', '人物模拟'):
+    elif packet['模式'] in ('协作审稿', '剧情推演', '人物模拟', '规则推演', '记忆压缩'):
         messages = [dict(role='system', content=packet['指令']),
                     dict(role='user', content=json.dumps(packet['材料'], ensure_ascii=False))]
     elif packet['模式'] == '大纲规划':

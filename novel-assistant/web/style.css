@@ -331,3 +331,8 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #craft-tabs,#reader-modes{flex-wrap:wrap}#craft-tabs button{padding:6px 9px}#craft-results label{display:block;margin-top:8px}#craft-results input{accent-color:var(--sea)}
 
 #arc-tools[hidden]{display:none}#ledger-results section p{white-space:pre-wrap;margin:6px 0}#ledger-results .pack-controls span{overflow-wrap:anywhere}
+
+#compress-panel input{width:7em}#compress-preview{background:var(--panel);padding:12px;max-height:30dvh;font:14px/1.65 system-ui}
+#compress-info{flex:1 1 180px;color:var(--sea)}#trial-results p{background:var(--panel);padding:10px;border-radius:8px}
+#scenario-rules-panel .book-row[hidden]{display:none}#scenario-rules-panel .book-row label{margin-left:0}
+#ledger-detail>label{display:block;margin-top:10px}#ledger-detail>input{width:100%}

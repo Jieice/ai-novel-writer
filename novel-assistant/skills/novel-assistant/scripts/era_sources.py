@@ -6,7 +6,7 @@ import re
 from urllib.parse import urlencode
 
 
-VERSION = '3.9.11'
+VERSION = '3.9.12'
 
 
 def request(**fields):

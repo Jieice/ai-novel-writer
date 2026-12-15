@@ -37,11 +37,17 @@
 <h2>历史版本</h2><div id="versions"></div></aside></main>
 <dialog id="scenario-panel" class="book-panel" aria-labelledby="scenario-title">
 <div class="style-head"><h2 id="scenario-title">剧情推演</h2><span id="scenario-scope"></span><button id="scenario-close">关闭</button></div>
-<div class="book-row"><button id="scenario-plan">比较三条路线</button><button id="scenario-act">模拟人物反应</button><label>推演模型 <select id="scenario-model"></select></label></div>
+<div class="book-row"><button id="scenario-plan">比较三条路线</button><button id="scenario-act">模拟人物反应</button><button id="scenario-rule">规则推演</button><label>推演模型 <select id="scenario-model"></select></label></div>
 <section id="scenario-author">
 <label>故事困境<textarea rows="3" id="scenario-event" placeholder="阿禾发现师父伪造了船票。离开船只剩十分钟，她要怎么做？"></textarea></label>
 <label>必须保留的条件<textarea rows="2" id="scenario-constraint" placeholder="例如，不能让师父知道她已经发现了真相"></textarea></label>
 <label class="scope" id="scenario-excerpt-label"><input type="checkbox" id="scenario-excerpt"> 附上打开窗口时选中的正文</label>
+</section>
+<section id="scenario-rules-panel" hidden>
+<div class="book-row" id="scenario-rule-options"><label>章前设定 <select id="scenario-pick"></select></label><button id="scenario-add">加入规则</button></div>
+<label>世界规则与前提<textarea rows="4" id="scenario-rules" placeholder="从章前设定选入，或手填规则和代价"></textarea></label>
+<label>假设情境<textarea rows="2" id="scenario-question" placeholder="阿禾只剩一枚渡符，能否带同伴过河？"></textarea></label>
+<label>边界条件<textarea rows="2" id="scenario-boundary" placeholder="例如，禁止临时增加新能力"></textarea></label>
 </section>
 <section id="scenario-person" hidden>
 <div class="book-row"><label>人物 <select id="scenario-actor"></select></label><input id="scenario-custom" aria-label="假设人物称呼" placeholder="假设人物称呼"></div>
@@ -168,12 +174,27 @@
 <details><summary>查看将发送的记忆原文</summary><pre id="memory-raw"></pre></details>
 <p>仅统计记忆，实际用量由模型分词决定。本章全文、选段、要求和口吻另计。可在世界观的长篇记忆中锁定设定。</p>
 <div class="world-footer"><button class="primary" id="memory-send">用这份记忆生成</button></div></dialog>
+<dialog id="compress-panel" class="book-panel" aria-labelledby="compress-title">
+<div class="style-head"><h2 id="compress-title">压缩前文记忆</h2><button id="compress-close">返回长篇记忆</button></div>
+<p id="compress-line"></p>
+<div class="book-row"><label>整理层级 <select id="compress-scope"><option>阶段</option><option selected>本卷</option><option>全书</option></select></label>
+<label>起始章 <input type="number" min="1" id="compress-start" placeholder="自动"></label>
+<label>结束章 <input type="number" min="1" id="compress-end" placeholder="上一章"></label>
+<label>模型 <select id="compress-model"></select></label></div>
+<p>阶段取截至结束章的最后一个阶段。阶段与本卷只整理本卷同线，全书包含各卷各线。缺少摘要时会取正文首句。只在确认后发送下方材料。</p>
+<p id="compress-destination"></p><pre id="compress-preview" hidden></pre>
+<div class="book-row"><button id="compress-check">核对发送内容</button><button id="compress-run" class="primary" hidden>确认发送一次</button><span id="compress-info" role="status"></span></div>
+<div id="compress-results" class="scenario-cards"></div></dialog>
+<dialog id="trial-panel" class="book-panel" aria-labelledby="trial-title">
+<div class="style-head"><h2 id="trial-title">全书试算</h2><button id="trial-close">返回编辑</button></div>
+<p>临时用本章表单替换已保存的事实，比较全书提示和书末状态。能力按本章故事线核对。结果包含后文，未写入作品。</p>
+<div id="trial-results"></div></dialog>
 <dialog id="world-panel" aria-labelledby="world-title">
 <div class="style-head"><h2 id="world-title">世界观</h2><span id="world-chapter"></span><button id="world-close">取消</button></div>
 <div id="world-tabs" class="pack-controls"></div>
 <div class="world-grid"><section><h2>本章变化</h2><div id="world-editor"></div><datalist id="plot-lines"></datalist><datalist id="world-names"></datalist><datalist id="clue-states"><option value="埋入"><option value="已回收"></datalist><datalist id="identity-types"><option value="真名"><option value="化名"><option value="前世"><option value="转世"><option value="伪装身份"></datalist><datalist id="awareness"><option value="知道"><option value="不知"><option value="怀疑"></datalist></section>
 <section><h2>截至本章的预览</h2><select id="world-person" aria-label="按人物查看认知" hidden></select><input type="search" id="world-filter" aria-label="筛选设定" placeholder="筛选人物、物品或事件"><div id="world-view"></div></section></div>
-<div class="world-footer"><div id="world-info" role="status"></div><div class="voice-row"><button id="world-preview">更新预览</button><button id="world-apply" class="primary">应用到草稿</button></div></div>
+<div class="world-footer"><div id="world-info" role="status"></div><div class="voice-row"><button id="world-trial">全书试算</button><button id="world-preview">更新预览</button><button id="world-apply" class="primary">应用到草稿</button></div></div>
 </dialog>
 <dialog id="ledger" aria-labelledby="ledger-title">
 <div class="style-head"><h2 id="ledger-title">记忆中心</h2><span>全书已保存版本</span><button id="ledger-refresh">刷新</button><button id="ledger-close">关闭</button></div>
