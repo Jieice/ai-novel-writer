@@ -1,53 +1,59 @@
-# ![AI小说创作系统，用 Markdown 写长篇，按章节追踪人物、时间和伏笔](docs/assets/cover.svg)
+# AI小说创作系统
 
-| 我要做什么 | 下载和使用 |
+面向长篇小说和连载创作的本地工作台与 AI 助手。正文以 Markdown 文件保存，创作时可按章节追踪人物、时间、设定、关系和伏笔。你可以使用 Windows 便携版，也可以安装独立技能或 Claude 插件。
+
+**当前版本 v3.9.3** · [查看最新版本与全部下载](https://github.com/Jieice/ai-novel-writer/releases/latest) · [使用手册](docs/guide.md)
+
+![AI小说创作系统工作台，展示章节正文、人物关系和写作工具](docs/assets/studio.png)
+
+## 主要功能
+
+- **规划和管理长篇作品**。按章节写作，整理[大纲](docs/guide.md#大纲规划)、[草稿](docs/guide.md#草稿箱)和[分卷](docs/guide.md#整理分卷)，并在[书架](docs/guide.md#作品书架)上切换多本作品。
+- **按需使用 AI 协助创作**。配置兼容的模型服务后，可[续写和润色](docs/guide.md#续写与选段润色)、[提取记忆](docs/guide.md#从本章提取记忆)、[协作审稿](docs/guide.md#工作台协作审稿)、比较剧情路线和模拟人物反应。生成内容先供作者检查，再由作者决定是否采纳和保存。
+- **检查人物与剧情连续性**。记录故事时间、生日、年龄、生死、所在地、认知和能力，查看[人物关系图](docs/guide.md#人物关系图)与[故事时间轴](docs/guide.md#故事时间轴)，并进行[全书审查](docs/guide.md#世界观与全书审查)。跨线差异会作为核对提示呈现，不会自动改写正文或拆分历史记录。
+- **保留修改过程**。查看[版本历史和红绿稿件对照](docs/guide.md#写作主题与版本对照)，使用[草稿箱](docs/guide.md#草稿箱)、[创作素材](docs/guide.md#创作素材库)、专注写作及[写作统计](docs/guide.md#写作统计与全书分析)。
+- **整理和导出作品**。管理章节与卷次，[批量导出文本](docs/guide.md#批量导出)，并使用[本地年代资料](docs/guide.md#年代资料与穿帮检查)检查用词是否符合故事背景。
+
+## 安装
+
+### Windows 便携版
+
+从[最新发布页](https://github.com/Jieice/ai-novel-writer/releases/latest)下载文件名以 `windows-x64.zip` 结尾的压缩包，完整解压后运行 `ai-novel-writer.exe`，无需另装 Python。建议把作品保存在程序目录之外。
+
+### 独立技能包
+
+下载[独立技能包](https://github.com/Jieice/ai-novel-writer/releases/latest/download/novel-assistant-skill.zip)，解压后将整个 `novel-assistant` 文件夹导入支持技能的客户端。确认 `SKILL.md`、`scripts`、`templates` 和 `web` 位于同一层。运行技能内脚本需要 Python 3.10 或更高版本。
+
+### Claude 插件或源码运行
+
+从仓库加载外层的 [`novel-assistant/`](novel-assistant/) 目录。该目录包含插件清单和技能文件。源码命令行和工作台也需要 Python 3.10 或更高版本，详细步骤见[技能安装说明](novel-assistant/README.md)。
+
+从仓库根目录运行命令行时，可先创建作品，再启动工作台：
+
+```powershell
+python novel-assistant/scripts/novel.py init "我的小说" --genre 悬疑推理 --pov 第三人称
+python novel-assistant/scripts/novel.py studio "我的小说"
+```
+
+## 快速开始
+
+1. 启动工作台，选择新建作品，或打开已有作品目录。打开旧作品时，选择同时包含 `正文卷` 和 `项目文件` 的那一层。
+2. 在章节中写作并保存版本。需要时再填写人物、关系、时间线和伏笔等资料。
+3. 使用大纲、写前记忆、关系图、全书审查和导出等工具。建议先查看[使用手册](docs/guide.md)，其中逐项介绍了入口和适用范围。
+
+## 作品数据与 AI 隐私
+
+- 正文以 Markdown 文件保存在作品目录中，章节版本和结构化创作记录保存在同目录的隐藏 `.novel` 数据文件夹内。复制或备份作品时请保留隐藏文件。
+- 本地写作、记录检查和导出不需要连接 AI 服务。模型、模型权重和 API 密钥不会随软件包提供。
+- 使用续写、润色、审稿或记忆提取时，系统会向当前选择的模型发送对应的正文和上下文，其中可能包括人物秘密。使用前请核对模型服务和发送内容。
+- 定期备份作品。移动作品或更换电脑前，也请检查本机保存的年代资料和其他按作品路径区分的设置。
+
+## 文档与反馈
+
+| 内容 | 说明 |
 | --- | --- |
-| **在 Windows 写小说** | [下载 Windows x64 便携版](https://github.com/Jieice/ai-novel-writer/releases/latest)，选 `windows-x64.zip` 结尾的包，解压后双击 `ai-novel-writer.exe`。 |
-| **导入独立技能** | [下载 novel-assistant-skill.zip](https://github.com/Jieice/ai-novel-writer/releases/latest/download/novel-assistant-skill.zip)，解压后导入包含 [SKILL.md](novel-assistant/skills/novel-assistant/SKILL.md) 的整个 `novel-assistant` 文件夹。 |
-| **安装 Claude 插件** | 下载仓库，加载含 `.claude-plugin` 的[外层目录](novel-assistant/)。 |
-
-[使用手册](docs/guide.md) · [作品书架](docs/guide.md#作品书架) · [大纲规划](docs/guide.md#大纲规划) · [写前记忆](docs/guide.md#长篇记忆) · [协作审稿](docs/guide.md#工作台协作审稿) · [草稿箱](docs/guide.md#草稿箱) · [整理分卷](docs/guide.md#整理分卷) · [批量导出](docs/guide.md#批量导出) · [口吻与热梗](docs/guide.md#口吻与热梗) · [年代资料包](novel-assistant/era-packs/) · [目录指南](docs/README.md)
-
-![《雾港来信》工作台，左侧切换章节，中间写正文，右侧追踪人物关系和到期伏笔](docs/assets/studio.png)
-
-## 师父换了船票，阿禾要当面问清吗？
-
-用[剧情推演](docs/guide.md#剧情推演与人物模拟)比较三种选择。点「模拟反应」，只让船员看见阿禾离开队伍，看看他会怎么做。
-
-![用模拟回复展示当面质问、照常登船和退票三条路线](docs/assets/scenarios.png)
-
-## 这段对白，先留给下一章
-
-选中正文就能收藏。写到码头时，按人物、地点或年代找回素材，选好再交给模型。[素材库与专注写作](docs/guide.md#创作素材库) · [写作统计和全书分析](docs/guide.md#写作统计与全书分析) · [审稿历史](docs/guide.md#审稿历史)
-
-![《雾港来信》素材库，检索场景、对白、人物与年代资料](docs/assets/materials.png)
-
-## 第一章还是旧友，什么时候反目了？
-
-点「查看关系图」，选中人物，点击下方的关系变化就能回到原章。[查看用法](docs/guide.md#人物关系图) · [同名人物怎么分开记](docs/guide.md#同名人物) · [只让 AI 看到角色已知的前文](docs/guide.md#人物视角)
-
-![阿禾与五位人物的关系，第二章与陆遥从旧友变为敌对](docs/assets/relations.png)
-
-## 船票上写的是昨天，还是明天？
-
-点「历史版本」，红框看旧稿，绿框看当前稿。正文和摘要改了哪里，一眼就能找到。
-
-![夜间模式下对照两版《雾港来信》，船票日期从昨天改成了明天](docs/assets/compare.png)
-
-日间、护眼、夜间，右上角一键切换。
-
-![同一段正文的日间、浅绿护眼与夜间主题](docs/assets/themes.png)
-
-## 第一章埋下的铜钥匙，第五章该用上了
-
-打开[故事时间轴](docs/guide.md#故事时间轴)，按人物和故事线查疑点，点击跳回原章。[两封同名来信，怎么只回收其中一封？](docs/guide.md#同名设定与变化追踪)
-
-![全书审查提示不同故事线之间的人物设定、人物目标、关系、伏笔与账目差异](docs/assets/audit.png)
-
-## 从原文提取记忆，勾选后再保存
-
-示例用模拟模型提取了两条记录。作者勾选了铜钥匙的伏笔，船票数量留待核实。点击「确认并保存本章」就能把勾选的记忆和正文一起保存。
-
-![模拟模型示例，铜钥匙已勾选，船票数量等待单独确认](docs/assets/memory.png)
-
-本地写作、检查和导出无需模型。续写、润色和提取记忆会把正文和相关前文记忆发给所选模型，可能包含人物秘密。[配置模型](docs/guide.md#续写与选段润色) · [备份作品](docs/guide.md#备份和恢复)
+| [完整使用手册](docs/guide.md) | 安装、模型设置、写作、审查、备份与恢复 |
+| [技能包说明](novel-assistant/README.md) | 独立技能和 Claude 插件的目录与安装方法 |
+| [目录指南](docs/README.md) | 作品、源码和资源文件分别存放在哪里 |
+| [发布记录](https://github.com/Jieice/ai-novel-writer/releases) | 各版本变更和下载文件 |
+| [反馈问题](https://github.com/Jieice/ai-novel-writer/issues) | 提交问题时请附版本、操作步骤和预期结果，并移除密钥及私人正文 |
