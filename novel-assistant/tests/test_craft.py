@@ -127,3 +127,81 @@ class CraftTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '限定'):
             preview(terms=['测试梗'])
         self.assertIn('测试梗', preview(terms=['测试梗'], region='上海'))
+
+    def test_marks_restored_and_invalidated(self):
+        facts = {'人物': {'阿禾': {'性格': '谨慎'}}}
+        version = self.save(1, facts)
+        draft = dict(facts={}, body='阿禾贸然登船。')
+        row = self.call('craft', 2, **draft)['people'][0]
+        change = dict(**draft, id=row['id'], decision='刻意安排', before='')
+        self.call('craft_mark', 2, **change)
+        with self.assertRaisesRegex(ValueError, '其他窗口'):
+            self.call('craft_mark', 2, **change)
+        clone = self.root.parent / '副本'
+        archives.recover(Path(archives.backup(self.root)), clone)
+        restored = dispatch(clone, dict(op='craft', n=2, **draft))
+        self.assertEqual(restored['people'][0]['mark'], '刻意安排')
+        self.assertFalse(self.call('craft', 2, facts={}, body='阿禾贸然进城。')['people'][0]['mark'])
+        self.save(1, facts, '改写了依据。', version)
+        self.assertFalse(self.call('craft', 2, **draft)['people'][0]['mark'])
+        with self.assertRaisesRegex(ValueError, '依据已变化'):
+            self.call('craft_mark', 2, **change)
+
+    def test_prose_decisions_per_occurrence(self):
+        draft = dict(facts={}, body='难以言喻。难以言喻。')
+        row = self.call('craft', **draft)['prose'][1]
+        marked = self.call('craft_mark', **draft, id=row['id'], before='', decision='误报')
+        self.assertEqual([v['mark'] for v in marked['prose']], ['', '误报', ''])
+        self.assertFalse(self.call('craft', facts={}, body='难以言喻。')['prose'][0]['mark'])
+        self.assertFalse(self.call('craft', 2, **draft)['prose'][1]['mark'])
+        self.assertFalse(self.call('craft_mark', **draft, id=row['id'], before='误报', decision='')['prose'][1]['mark'])
+
+    def test_scene_clues_lines_and_resolutions(self):
+        self.save(1, {'伏笔': {'票根': '藏字', '绳结': '暗号', '钥匙': '埋入'}, '期限': {'钥匙': 3, '绳结': 2}})
+        self.save(2, {'故事线': '副线', '伏笔': {'票根': '已回收', '烟花': '埋入'}})
+        self.save(3, {'伏笔': {'票根': '已回收'}})
+        draft = '🌊。票根突然烧了。烟花。'
+        def report(**facts):
+            return self.call('craft_scene', 3, body=draft, facts=facts)
+        rows = report(伏笔={'绳结': '已回收'})['clues']
+        self.assertEqual([r['name'] for r in rows], ['钥匙', '票根'])
+        self.assertEqual(draft[slice(*rows[1]['span'])], '票根')
+        self.assertIn('本章到期', rows[0]['kind'])
+        self.assertIn('已逾期', report()['clues'][0]['kind'])
+        self.assertFalse(report(叙事='穿越')['clues'])
+        self.assertFalse(report(叙事='回忆')['clues'])
+        self.assertEqual(len(report()['pacing']), 2)
+        self.assertIn('突然', report()['pacing'][-1]['note'])
+
+    def test_ensemble_respects_names_and_versions(self):
+        facts = {'人物': {p: {'身份': '船员'} for p in ('李明（甲）', '李明（乙）', '阿禾')}, '别名': {'小甲': '李明（甲）'}}
+        a = self.save(1, facts, '李明说：“别算我。”小甲问：“走吗？”阿禾说：“密信，走吧。”阿禾说：“密信，藏好吧。”')
+        self.save(2, {'故事线': '副线'}, '阿禾问：“谁？”')
+        report = self.call('craft_scene', 3, body='李明说：“不明。”', facts={})
+        rows = {v['name']: v for v in report['voices']}
+        self.assertEqual(set(rows), {'李明（甲）', '阿禾'})
+        self.assertIn('前文 2 条', rows['阿禾']['hint'])
+        self.assertIn('「吧」2次', rows['阿禾']['hint'])
+        self.assertIn('前文 1 条', rows['李明（甲）']['hint'])
+        style = dict(ensemble=dict(line='主线', names=list(rows), stamp=report['stamp']))
+        req = dict(n=3, mode='续写', body='海风。', model='本地', style=style, perspective='阿禾')
+        packet = prepare_write(self.root, req, {'本地': []})[1]
+        self.assertIn('对白指纹', packet['要求'])
+        self.assertNotIn('密信', str(packet))
+        with self.assertRaisesRegex(ValueError, '故事线'):
+            self.call('style_preview', 3, excerpt='', style=style, storyline='副线')
+        self.save(1, facts, '阿禾说：“新台词。”', a)
+        with self.assertRaisesRegex(ValueError, '前文已变化'):
+            self.call('style_preview', 3, excerpt='', style=style)
+
+    def test_duet_uses_same_memory_and_selection(self):
+        self.save(1, {'状态': {'船票': '撕开'}})
+        req = dict(n=2, mode='润色', body='海风。海风。', selection='海风。', selectionStart=3, model='本地')
+        def packet(**extra):
+            return prepare_write(self.root, dict(req, **extra), {'本地': []})[1]
+        a, b = packet(variant='用简练动作推动情节'), packet(variant='突出感官细节和人物反应')
+        self.assertNotEqual(a.pop('要求'), b.pop('要求'))
+        self.assertEqual(a, b)
+        self.assertEqual(a['选段起点'], 3)
+        with self.assertRaisesRegex(ValueError, '方向'):
+            packet(variant='其它')

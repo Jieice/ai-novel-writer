@@ -7,6 +7,8 @@ import book_notebook
 import editorial
 import identity
 import memory
+import recall
+import voice_stats
 
 
 CLICHES = ('难以言喻', '不由自主地', '说时迟那时快', '毋庸置疑', '众所周知', '一股莫名的',
@@ -109,7 +111,8 @@ def behavior(timeline, body):
         for word in re.split(r'[、，,。；;\s]+', trait):
             for action in MANNER.get(word, ()):
                 if body.startswith(action, end):
-                    yield dict(kind='行为', name=name, source=source, span=[start, end+len(action)],
+                    sentence = re.compile(r'[^。！？!?；\n]*[。！？!?；]?').match(body, end)
+                    yield dict(kind='行为', name=name, source=source, span=[start, sentence.end()],
                                note=f'「{word}」与「{action}」形成反差，核对压力、动机或人物成长。')
 
 
@@ -197,8 +200,175 @@ def inspect(root, n, data):
         raise ValueError('请填写正文')
     memory.validate(facts)
     with memory.database(root) as db:
+        timeline, versions = [], {}
+        for r in db.execute('SELECT n,id,facts FROM current WHERE n<? ORDER BY n', (n,)):
+            timeline.append(dict(chapter=r['n'], **json.loads(r['facts'])))
+            versions[r['n']] = r['id']
+        timeline.append(dict(chapter=n, **facts))
+        people, style = list(behavior(timeline, body)), list(prose(body))
+        seen = defaultdict(int)
+        line = facts.get('故事线', '主线').strip()
+        for row in people + style:
+            evidence = dict(row)
+            if 'span' in row:
+                a, b = evidence.pop('span')
+                evidence['quote'] = body[a:b]
+                if row['kind'] == '相邻重复':
+                    evidence['previous'] = body[max(0, a-80):a]
+            source = row.get('source')
+            origin = facts if source == n or not row.get('span') else versions.get(source)
+            if source is not None:
+                evidence['version'] = versions.get(source)
+            key = recall.digest([line, origin, evidence])
+            seen[key] += 1
+            row['id'] = f'{key}.{seen[key]}'
+        book_notebook.ensure_table(db)
+        scope = f'craft/{n}'
+        marks = {r['id']: r['value'] for r in db.execute('SELECT id,value FROM notebook WHERE scope=?', (scope,))}
+        if data.get('op') == 'craft_mark':
+            key, decision = data['id'], data['decision']
+            if decision not in ('刻意安排', '误报', '') or not any(r['id'] == key for r in people + style):
+                raise ValueError('提示或依据已变化，请重新复核')
+            if marks.get(key, '') != data.get('before'):
+                raise ValueError('其他窗口已修改标记，请重新打开')
+            if decision:
+                db.execute('INSERT OR REPLACE INTO notebook(scope,id,rev,value) VALUES(?,?,1,?)', (scope, key, decision))
+            else:
+                db.execute('DELETE FROM notebook WHERE scope=? AND id=?', (scope, key))
+            marks[key] = decision
+        for row in people + style:
+            row['mark'] = marks.get(row['id'], '')
+    return dict(people=people, prose=style, metrics=metrics(body), line=line, mode=facts.get('叙事', '顺叙'))
+
+
+TURN = re.compile('突然|忽然|竟然|没想到|原来|却|反而|直到|终于')
+CONFLICT = re.compile('拒绝|威胁|争吵|追赶|拦住|逼问|阻止|反击|逃走|冲突|争执|夺走|袭击|对峙')
+
+
+def pacing(rows):
+    quiet = 0
+    for row, body in rows:
+        stats = metrics(body)
+        changes = sum(len(row.get(k, {})) for k in ('状态', '关系', '认知', '伏笔', '收支', '规则'))
+        turns, conflicts = TURN.findall(body), CONFLICT.findall(body)
+        quiet = quiet + 1 if stats['汉字'] and not (turns or conflicts or changes) else 0
+        signals = '、'.join(dict.fromkeys(turns + conflicts))
+        note = (f"{stats['汉字']} 字，句长 {stats['平均句长']}，对白 {stats['对话占比']:.0%}。"
+                f'冲突词 {len(conflicts)} 处，转折词 {len(turns)} 处，事实 {changes} 项。')
+        if signals:
+            note += '命中「' + signals + '」。'
+        if quiet > 1:
+            note += f'连续 {quiet} 章没有这些推进线索。若在铺垫，看看人物处境或读者期待有何变化。'
+        if row is rows[-1][0] and body.strip():
+            note += '章末「' + body.strip()[-45:] + '」读者会带着什么问题翻页？'
+        yield dict(kind='第' + str(row['chapter']) + '章' + (' · 草稿' if row is rows[-1][0] else ''), note=note)
+
+
+def clue_suggestions(rows, body):
+    n = rows[-1]['chapter']
+    active, due, sources = {}, {}, {}
+    for row in rows:
+        for key, status in row.get('伏笔', {}).items():
+            if status.strip() == '已回收':
+                active.pop(key, None)
+                due.pop(key, None)
+                sources.pop(key, None)
+            else:
+                active[key] = status
+                sources[key] = row['chapter']
+        for key, chapter in row.get('期限', {}).items():
+            if row.get('伏笔', {}).get(key, '').strip() != '已回收':
+                due[key] = chapter
+                sources.setdefault(key, row['chapter'])
+    for key in sorted(sources, key=lambda k: (due.get(k, float('inf')), k)):
+        title = key.strip()
+        start = body.find(title) if title else -1
+        deadline = due.get(key)
+        if not title or (start < 0 and (deadline is None or deadline > n)):
+            continue
+        reasons = []
+        if deadline:
+            reasons.append(('已逾期' if deadline < n else '本章到期' if deadline == n else '计划回收') + f'（第{deadline}章）')
+        row = dict(name=key, source=sources[key])
+        if start >= 0:
+            reasons.append('草稿提及')
+            row['span'] = [start, start + len(title)]
+        suggestion = '可在此处呼应前文，核对是否已给读者足够线索。' if start >= 0 else '核对本章是否需要揭晓，或调整期限。'
+        yield dict(row, kind=' · '.join(reasons), note=active.get(key, '仅登记期限') + '。' + suggestion)
+
+
+def speakers(timeline):
+    people, aliases = identity.cast(timeline)
+    registered = set(people)
+    labels = defaultdict(set)
+    for name in people:
+        labels[name].add(name)
+        labels[identity.base(name)].add(name)
+    for row in timeline:
+        for alias in row.get('别名', {}):
+            labels[alias].add(aliases.get(alias))
+    # 档案标记仅在后台区分身份，裸名不明时不累计台词。
+    return {key: next(iter(names)) for key, names in labels.items()
+            if len(names) == 1 and names <= registered and key}
+
+
+def speech_stats(rows, labels):
+    if not labels:
+        return {}
+    names = '|'.join(map(re.escape, sorted(labels, key=len, reverse=True)))
+    pattern = re.compile(r'(?:^|[。！？!?；\n”」])[^\S\n]*(' + names + ')')
+    quotes = defaultdict(list)
+    for _, body in rows:
+        for hit in pattern.finditer(body):
+            speech = SPEECH.match(body, hit.end())
+            if speech:
+                text = next(s for s in speech.groups() if s)
+                if re.search(r'\w', text):
+                    quotes[labels[hit[1]]].append(text)
+    return {name: voice_stats.summarize(lines, openings=False)
+            for name, lines in quotes.items()}
+
+
+def scene(root, n, data):
+    facts, body = data['facts'], data['body']
+    memory.validate(facts)
+    if not isinstance(body, str):
+        raise ValueError('请填写正文')
+    line = facts.get('故事线', '主线').strip()
+    with memory.database(root) as db:
         timeline = [dict(chapter=r['n'], **json.loads(r['facts'])) for r in
                     db.execute('SELECT n,facts FROM current WHERE n<? ORDER BY n', (n,))]
-    timeline.append(dict(chapter=n, **facts))
-    return dict(people=list(behavior(timeline, body)), prose=list(prose(body)), metrics=metrics(body),
-                line=facts.get('故事线', '主线'), mode=facts.get('叙事', '顺叙'))
+        stamp = memory.latest_revision(db, n-1)
+        draft = dict(chapter=n, **facts)
+        rows = []
+        for row in timeline + [draft]:
+            if row.get('故事线', '主线').strip() != line:
+                continue
+            if row.get('叙事') == '穿越':
+                rows.clear()
+            if row.get('叙事') != '回忆' or row is draft:
+                rows.append(row)
+        recent = [(r, db.execute('SELECT body FROM current WHERE n=?', (r['chapter'],)).fetchone()[0])
+                  for r in rows[:-1][-3:]]
+    labels = speakers(timeline)
+    past = speech_stats(recent, labels)
+    current = speech_stats([(draft, body)], speakers(timeline + [draft]))
+    voices = []
+    for name in sorted(past.keys() | current.keys()):
+        note = past.get(name, '近期无明确台词。') + '\n' + current.get(name, '本章未识别到明确台词。').replace('前文', '本章', 1)
+        voices.append(dict(kind='对白', name=name, note=note, hint=past.get(name)))
+    return dict(voices=voices, stamp=stamp, pacing=list(pacing(recent + [(draft, body)])),
+                clues=[] if facts.get('叙事') == '回忆' else list(clue_suggestions(rows, body)))
+
+
+def ensemble(root, n, choice, line):
+    if not isinstance(choice, dict) or choice.get('line') != line:
+        raise ValueError('故事线已变化，请重新选择对白指纹')
+    names = choice.get('names')
+    if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names):
+        raise ValueError('请重新选择对白指纹')
+    report = scene(root, n, dict(facts={'故事线': line}, body=''))
+    hints = [f"仅限「{v['name']}」的台词，{v['hint']}" for v in report['voices'] if v['name'] in names and v['hint']]
+    if report['stamp'] != choice.get('stamp') or len(hints) != len(names):
+        raise ValueError('前文已变化，请重新选择对白指纹')
+    return '对白指纹，仅在人物出场且身份明确时参考，保留各自语气，不增加人物。' + ''.join(hints)

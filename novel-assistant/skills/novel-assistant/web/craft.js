@@ -2,7 +2,7 @@
   const panel = el('craft-panel'), results = el('craft-results'), body = el('body')
   const tabs = [...el('craft-tabs').children], samples = el('author-rows')
   const info = s => put('craft-info',s)
-  let report, library, draft, chosen, offsets
+  let report, library, draft, chosen, offsets, facts, scene
   const action = fn => run(async () => {
     try { await fn() } catch (e) { put(panel.open ? 'craft-info' : 'notice',e.message) }
   })
@@ -23,12 +23,12 @@
     body.setSelectionRange(a,b)
     body.scrollTop = Math.max(0,body.scrollHeight*a/Math.max(1,draft.length)-body.clientHeight/3)
   }
-  function findings(items) {
+  function findings(items, size=50) {
     results.replaceChildren()
     if (!items.length) results.append(node('p','没有匹配的提示。'))
     let start = 0
     function append() {
-      for (const row of items.slice(start,start+50)) {
+      for (const row of items.slice(start,start+size)) {
         const card = node('section','')
         card.append(node('strong',[row.kind,row.name,row.source && '依据第'+row.source+'章'].filter(Boolean).join(' · ')))
         if (row.span) card.append(node('div',draft.slice(...row.span.map(i=>offsets[i]))))
@@ -43,9 +43,20 @@
             card.append(polish)
           }
         }
+        if (row.id) {
+          for (const decision of row.mark ? [''] : ['刻意安排','误报']) {
+            const mark = node('button',decision || '撤销'+row.mark)
+            mark.onclick = () => action(async () => {
+              report = await api('craft_mark',{body:draft,facts,id:row.id,decision,before:row.mark})
+              choose(row.mark ? 6 : row.polish ? 2 : 0)
+              info(decision ? '已随作品记录，可在已标记中撤销。' : '已恢复提示。')
+            })
+            card.append(mark)
+          }
+        }
         results.append(card)
       }
-      start += 50
+      start += size
       if (start < items.length) {
         const more = node('button','继续查看')
         more.onclick = () => { more.remove(); append() }
@@ -56,15 +67,55 @@
     results.scrollTop = 0
   }
   function choose(i) {
+    const people = report.people.filter(r=>!r.mark), prose = report.prose.filter(r=>!r.mark)
+    const marked = [...report.people,...report.prose].filter(r=>r.mark)
+    tabs[0].textContent = '人物行为 · '+people.length
+    tabs[2].textContent = 'AI 味提示 · '+prose.length
+    tabs[6].textContent = '已标记 · '+marked.length
     tabs.forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
     el('author-panel').hidden = i!==1
     results.hidden = i===1
     info('')
     const behavior = report.mode === '顺叙' ? '按本线登记的性格、目标和认知核对。目标与动机可在世界规则的状态里填「阿禾/目标」「阿禾/动机」。台词只识别部分句首明确说话人的写法。' : '回忆和穿越章节跳过人物行为判断。'
     put('craft-help',[behavior,'勾选本书的前文版本。记住样本会随书备份，本章采用后生成时会附上统计摘要。切换章节后需重新启用。',
-      '逐句检查套话、总结、转折模板和相邻重复。结果供编辑参考，无法判断文字由谁创作。'][i])
+      '逐句检查套话、总结、转折模板和相邻重复。结果供编辑参考，无法判断文字由谁创作。',
+      '对照有明确说话人的台词。勾选后点本章采用，只附加前文句长、问句和语气词统计。',
+      '同线最近三章和当前草稿。冲突与转折按字面线索统计，信息量按登记的事实条目估计。',
+      '结合本线未回收的伏笔、当前草稿和预计回收章号给出建议。请自行确认并登记回收。',
+      '本章已收起的提示。原句或对应依据变化后会重新核对。'][i])
     if (i===1) renderSamples()
-    else findings(i===0 ? report.people : report.prose)
+    else if (i===3) voices()
+    else if (i===4 || i===5) findings(i===4 ? scene.pacing : scene.clues)
+    else findings(i===0 ? people : i===2 ? prose : marked)
+  }
+  function voices() {
+    findings(scene.voices,scene.voices.length || 50)
+    const boxes = []
+    scene.voices.forEach((v,i) => {
+      if (!v.hint) return
+      const label = node('label',''), box = node('input','')
+      box.type = 'checkbox'
+      box.checked = !!style?.ensemble?.names.includes(v.name)
+      box.value = v.name
+      boxes.push(box)
+      label.append(box,' 采用前文指纹')
+      results.children[i].append(label)
+    })
+    if (!scene.voices.length) put('craft-results','请登记人物，并用明确的说话人引出台词，例如阿禾说：“走吧。”')
+    const apply = node('button','本章采用'), clear = node('button','停用多人指纹')
+    apply.onclick = () => {
+      const names = boxes.filter(b=>b.checked).map(b=>b.value)
+      if (!names.length) return info('请勾选有前文台词的人物。')
+      updateStyle({level:'关闭',terms:[],...style,ensemble:{names,stamp:scene.stamp,line:report.line}})
+      info('已采用 '+names.length+' 人的前文指纹，生成时生效。')
+    }
+    clear.onclick = () => {
+      if (style) updateStyle({...style,ensemble:null})
+      voices()
+      info('本章已停用多人指纹。')
+    }
+    if (boxes.length) results.prepend(apply)
+    if (style?.ensemble || boxes.length) results.prepend(clear)
   }
   function renderSamples() {
     samples.replaceChildren()
@@ -127,7 +178,9 @@
   tabs.forEach((b,i)=>{ b.onclick = () => choose(i) })
   el('open-craft').onclick = () => action(async () => {
     draft = body.value
-    report = await api('craft',{body:draft,facts:await readFacts()})
+    facts = await readFacts()
+    report = await api('craft',{body:draft,facts})
+    scene = await api('craft_scene',{body:draft,facts})
     library = await api('author_samples')
     const available = new Set(library.rows.map(r=>r.id))
     let active = style?.author || []
@@ -140,8 +193,6 @@
     offsets = [0]
     for (const c of draft) offsets.push(offsets.at(-1)+c.length)
     put('craft-scope','第'+page.number+'章 · '+report.line+' · 本地草稿')
-    tabs[0].textContent = '人物行为 · '+report.people.length
-    tabs[2].textContent = 'AI 味提示 · '+report.prose.length
     el('author-filter').value = ''
     put('author-report','')
     stats(report.metrics)

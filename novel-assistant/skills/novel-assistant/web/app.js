@@ -206,7 +206,7 @@ function calendarFields(facts) {
 function updateStyle(value) {
   style = value
   el('style-state').hidden = !style && !page?.year
-  put('style-state', [page?.year && page.year + ' 年', style?.author?.length && '个人文风 · ' + style.author.length + ' 章', style?.speaker, style?.samples?.length && '语言指纹', style && '用梗 · ' + style.level, ...(style?.terms || [])].filter(Boolean).join(' / '))
+  put('style-state', [page?.year && page.year + ' 年', style?.author?.length && '个人文风 · ' + style.author.length + ' 章', style?.ensemble?.names.length && '多人指纹 · '+style.ensemble.names.length+' 人', style?.speaker, style?.samples?.length && '语言指纹', style && '用梗 · ' + style.level, ...(style?.terms || [])].filter(Boolean).join(' / '))
 }
 let termOffset = 0, searchId = 0, searchTimer
 function loadVoice() {
@@ -493,7 +493,7 @@ function previewStyle(apply) {
   if (library.bookYear !== bookYear || library.chapterYear !== chapterYear) return put('style-info','请先保存年份。')
   const samples = [...el('samples').querySelectorAll('input:checked')].map(box => box.value)
   if (!el('slang-age').reportValidity()) return
-  const value = {speaker,level,modern,terms:[...picked],samples,author:style?.author,
+  const value = {speaker,level,modern,terms:[...picked],samples,author:style?.author,ensemble:style?.ensemble,
     age:el('slang-age').value === '' ? null : Number(el('slang-age').value),
     scene:el('slang-scene').value.trim(),region:el('slang-region').value.trim()}
   styleAction(async () => {
@@ -776,7 +776,10 @@ function displayMemory(info, request) {
 el('memory-close').onclick = () => memoryPanel.close()
 el('memory-preview').onclick = () => run(() => writeChapter(true))
 el('generate').onclick = () => run(() => writeChapter(false),true)
-async function writeChapter(previewOnly, memoryHash) {
+el('duet').onclick = () => run(() => writeChapter(false,undefined,true),true)
+el('duet-close').onclick = () => el('duet-panel').close()
+el('duet-panel').onclose = () => el('duet-rows').replaceChildren()
+async function writeChapter(previewOnly, memoryHash, duet=false) {
   const body = el('body').value
   const mode = el('mode').value
   const start = el('body').selectionStart
@@ -809,13 +812,19 @@ async function writeChapter(previewOnly, memoryHash) {
     }
     return
   }
-  Object.assign(request,{op:'write',memoryHash})
+  request.memoryHash = memoryHash
   pendingWrite = null
   el('accept').disabled = true
   el('preview').value = ''
+  if (duet) return compareDrafts(request,draft,start,end)
   put('write-status', '正在生成预览……')
+  const text = await streamDraft(request)
+  showDraft({body,start,end,mode,text})
+}
+async function streamDraft(request) {
+  el('preview').value = ''
   const response = await fetch('/book', {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(request)
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...request,op:'write'})
   })
   if (response.status === 413) throw Error('单章请求超过 8 MiB')
   if (!response.ok) {
@@ -854,8 +863,18 @@ async function writeChapter(previewOnly, memoryHash) {
   if (!complete) throw Error('模型连接中断，预览未完成')
   const text = el('preview').value.replace(/\n$/, '')
   if (!text.trim()) throw Error('模型没有生成内容')
+  return text
+}
+function mergedDraft({body,start,end,mode,text}) {
+  if (mode === '润色') return body.slice(0,start) + text + body.slice(end)
+  return body + (body && !body.endsWith('\n') ? '\n' : '') + text
+}
+function showDraft(candidate) {
+  const {body,start,end,mode,text} = candidate
+  const selection = body.slice(start,end)
   el('preview').value = text
-  pendingWrite = {body, start, end, mode, text}
+  pendingWrite = candidate
+  el('accept').disabled = false
   if (mode === '润色') {
     markChanges(selection, text)
     el('old').scrollTop = el('current').scrollTop = 0
@@ -877,6 +896,50 @@ async function writeChapter(previewOnly, memoryHash) {
   const note = repeated ? '预览与相邻正文重复，采纳会保留两份。' : '请核对人物和情节，采纳后仍需保存。'
   put('write-status', (mode === '润色' ? '采纳将替换原选段。' : '采纳将追加到章末。') + note)
 }
+async function compareDrafts(request,facts,start,end) {
+  const panel = el('duet-panel'), rows = el('duet-rows')
+  const {body,mode} = request
+  const variants = ['用简练动作推动情节','突出感官细节和人物反应']
+  const base = await api('memory_preview',request)
+  request.memoryHash = base.memoryHash
+  const baseline = await api('craft',{body,facts})
+  const describe = r => r.metrics.汉字+' 字 · 句长 '+r.metrics.平均句长+' · 对白 '+(100*r.metrics.对话占比).toFixed(1)+'% · 人物 '+r.people.length+' · 表达 '+r.prose.length
+  rows.replaceChildren()
+  let message = '原稿 · '+describe(baseline)
+  for (const [index,variant] of variants.entries()) {
+    put('write-status','正在生成第 '+(index+1)+' 稿，共 2 稿。')
+    const section = node('section',''), label = (index ? '乙' : '甲')+'稿 · '+variant
+    let text
+    try {
+      text = await streamDraft({...request,variant})
+    } catch (e) {
+      if (!index) throw e
+      message += '。乙稿未完成，'+e.message
+      break
+    }
+    const candidate = {body,start,end,mode,text}
+    section.append(node('strong',label))
+    try {
+      const report = await api('craft',{body:mergedDraft(candidate),facts})
+      section.append(node('p',describe(report)))
+      const issues = [...report.people,...report.prose]
+      if (issues.length) {
+        const details = node('details','')
+        details.append(node('summary','查看提示依据'))
+        for (const r of issues) details.append(node('p',[r.kind,r.name,r.note].filter(Boolean).join(' · ')))
+        section.append(details)
+      }
+    } catch (e) { section.append(node('p','复核未完成，'+e.message)) }
+    const select = node('button','选择'+(index ? '乙' : '甲')+'稿')
+    select.onclick = () => { panel.close(); showDraft(candidate) }
+    section.append(node('pre',text),select)
+    rows.append(section)
+  }
+  el('preview').value = ''
+  put('write-status','双稿对比已结束，选择候选后再采纳。')
+  put('duet-info',message)
+  panel.showModal()
+}
 el('accept').onclick = () => {
   if (!pendingWrite || busy) return
   if (el('body').value !== pendingWrite.body) {
@@ -884,13 +947,11 @@ el('accept').onclick = () => {
     return
   }
   clearEra()
-  const {body, start, end, mode, text} = pendingWrite
+  const {start, mode, text} = pendingWrite
+  el('body').value = mergedDraft(pendingWrite)
   if (mode === '润色') {
-    el('body').value = body.slice(0, start) + text + body.slice(end)
     el('body').setSelectionRange(start, start + text.length)
   } else {
-    const separator = body && !body.endsWith('\n') ? '\n' : ''
-    el('body').value = body + separator + text
     el('body').setSelectionRange(el('body').value.length, el('body').value.length)
   }
   el('body').focus()

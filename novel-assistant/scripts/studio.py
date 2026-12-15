@@ -131,9 +131,14 @@ def prepare_write(root, data, models):
                     instruction += '选段中发现以下套话，请去掉这些措辞，保留实质信息。' + '、'.join(phrases)
             packet['要求'] = instruction
     style = slang.guidance(root, data.get('style'), selection or body[-500:], context.get('previous', ''), n,
-                           data.get('calendar'))
+                           data.get('calendar'), storyline)
     if style:
         packet['要求'] = (style + '\n' + instruction).strip()
+    variant = data.get('variant')
+    if variant is not None:
+        if variant not in ('用简练动作推动情节', '突出感官细节和人物反应'):
+            raise ValueError('请检查双稿写作方向')
+        packet['要求'] += '\n本稿侧重' + variant + '，以作者要求为先，保留相同剧情与事实。'
     return models[model], packet
 
 
@@ -207,8 +212,10 @@ def dispatch(root, data, models=None):
         return book_metrics.daily(root)
     if op == 'quality':
         return book_metrics.quality(root)
-    if op == 'craft':
+    if op in ('craft', 'craft_mark'):
         return craft.inspect(root, n, data)
+    if op == 'craft_scene':
+        return craft.scene(root, n, data)
     if op == 'author_profile':
         return craft.profile(root, n, data['chapters'])
     if op in ('author_samples', 'author_save'):
@@ -280,7 +287,8 @@ def dispatch(root, data, models=None):
         return slang.manage(root, data)
     if op == 'style_preview':
         previous = '' if data.get('perspective') else m.context(root, n, storyline=data.get('storyline', '主线'))['previous']
-        return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], previous, n, data.get('calendar')))
+        return dict(text=slang.guidance(root, data.get('style'), data['excerpt'], previous, n, data.get('calendar'),
+                                       data.get('storyline', '主线')))
     if op == 'search':
         before = None if data.get('whole') is True else n
         return m.search(root, data['query'], before, data.get('offset', 0))

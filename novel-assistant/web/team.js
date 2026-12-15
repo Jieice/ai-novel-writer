@@ -89,6 +89,20 @@
     panel.showModal()
     panel.scrollTop = 0
   }
+  const angles = [
+    '首次阅读。按阅读顺序指出第一个理解障碍、吸引继续读下去的细节和章末最想知道的事。',
+    '追更读者。只用本章线索，指出哪些期待已兑现、哪些悬念仍有吸引力，哪里可能让人忘掉前情。',
+    '挑剔读者。找出最想跳读或放下书的段落，说明重复、信息过密或动机不足的依据，给出最小调整。'
+  ]
+  el('reader-modes').querySelectorAll('button').forEach((button,i) => {
+    button.onclick = () => {
+      if (focus.value.trim() && !angles.includes(focus.value) && !confirm('用试读问题替换当前审稿重点？')) return
+      for (const [role,check] of checks) check.checked = role==='读者'
+      focus.value = angles[i]
+      updateScope()
+      info('仅勾选读者。核对审稿重点后点开始审稿，模拟意见无法预测真实留存率。')
+    }
+  })
   panel.oninput = updateScope
   el('team-share').onclick = () => {
     if (!el('model').value) return info('请先选择写作模型。')

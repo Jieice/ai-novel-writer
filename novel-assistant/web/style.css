@@ -324,3 +324,8 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #ledger-results span{flex:1;min-width:10em}#ledger-info,.ledger-warn{color:var(--error)}#ledger-help,#ledger-count{color:var(--muted)}
 .ledger-slot{display:grid;grid-template-columns:minmax(0,1fr) minmax(9em,30%);align-items:center;gap:8px}
 @media(max-width:600px){#ledger{padding:12px}#ledger button{padding:6px 8px;font-size:13px}#ledger .style-head{flex-wrap:wrap}#ledger .style-head span{display:none}.ledger-slot{grid-template-columns:1fr}}
+
+#duet-panel{width:min(960px,96vw)}#duet-rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:12px}
+#duet-rows section{padding:14px;background:var(--card);border-radius:10px;min-width:0}#duet-rows strong{color:var(--sea)}
+#duet-rows pre{max-height:36dvh;overflow:auto;white-space:pre-wrap;font:16px/1.8 Georgia,"Songti SC",SimSun,serif}#duet-rows details{max-height:18dvh;overflow:auto}
+#craft-tabs,#reader-modes{flex-wrap:wrap}#craft-tabs button{padding:6px 9px}#craft-results label{display:block;margin-top:8px}#craft-results input{accent-color:var(--sea)}

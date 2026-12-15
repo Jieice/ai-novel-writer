@@ -17,7 +17,7 @@
 <label id="polish-options" hidden>润色方向<select id="polish"><option>保持原风格</option><option>减少套话</option><option>调整节奏</option><option>人物对白</option></select></label>
 <label class="instruction">写作要求<input id="instruction" aria-label="写作要求" placeholder="可选，例如保持克制、少用形容词"></label>
 <label>记忆目标<select id="memory-budget"><option value="4000">4 千字符</option><option value="8000" selected>8 千字符</option><option value="16000">1.6 万字符</option><option value="32000">3.2 万字符</option></select></label>
-<button id="memory-preview">查看写前记忆</button><button id="generate" disabled>生成预览</button><button id="accept" disabled>采纳到正文</button></div>
+<button id="memory-preview">查看写前记忆</button><button id="generate" disabled>生成预览</button><button id="duet">双稿对比（2 次请求）</button><button id="accept" disabled>采纳到正文</button></div>
 <div id="view-scope" hidden><details id="known"><summary id="known-title"></summary><div id="known-list"></div></details>
 <p>仅附上此人章前已知的事项。本章全文、写作要求和选用的口吻仍会发送。提取记忆单独进行。</p></div>
 <label class="scope"><input id="auto-record" type="checkbox"> 本章保存后提取一次记忆，待我确认<span id="auto-target"></span></label>
@@ -151,6 +151,7 @@
 <dialog id="team-panel" aria-labelledby="team-title">
 <div class="style-head"><h2 id="team-title">协作审稿</h2><span id="team-chapter"></span><button id="team-close">关闭</button></div>
 <div class="team-bar"><strong>本章审稿</strong><button id="team-share">全部使用当前写作模型</button></div>
+<div class="book-row" id="reader-modes">模拟试读<button>首次阅读</button><button>追更读者</button><button>挑剔读者</button></div>
 <div id="team-reviewers"></div>
 <details id="team-setup"><summary>创作分工与模型单价</summary>
 <p>主笔、大纲和记录员分别用于生成、规划和提取。保存分工后生效，审稿时不会调用这三个角色。</p>
@@ -221,9 +222,13 @@
 <div id="settings-info" class="wide" role="status"></div>
 <div class="wide settings-actions"><button type="button" id="remove-profile">删除</button><button type="button" id="cancel-settings">关闭</button><button type="button" id="test-profile">测试连接</button><button class="primary" id="save-profile">保存配置</button></div>
 </form></dialog>
+<dialog id="duet-panel" class="book-panel" aria-labelledby="duet-title">
+<div class="style-head"><h2 id="duet-title">双稿对比</h2><button id="duet-close">关闭</button></div>
+<p id="duet-info" role="status"></p><div id="duet-rows"></div>
+<p>按合入后的整章统计，含已标记提示。选择后可预览，采纳才会修改草稿。关闭后仅保留选中的预览。</p></dialog>
 <dialog id="craft-panel" class="book-panel" aria-labelledby="craft-title">
 <div class="style-head"><h2 id="craft-title">写作复核</h2><span id="craft-scope"></span><button id="craft-close">关闭</button></div>
-<div class="book-row" id="craft-tabs"><button>人物行为</button><button>个人文风</button><button>AI 味提示</button></div>
+<div class="book-row" id="craft-tabs"><button>人物行为</button><button>个人文风</button><button>AI 味提示</button><button>对白指纹</button><button>剧情节奏</button><button>伏笔建议</button><button>已标记</button></div>
 <div id="craft-stats" class="book-metrics"></div><p id="craft-help"></p>
 <div id="craft-results" class="book-list"></div>
 <section id="author-panel" hidden><input type="search" id="author-filter" aria-label="查找样本章" placeholder="按章号或开头筛选">

@@ -285,7 +285,7 @@ def matches_context(row, age, region, scene):
     return all(fits_context(tags, age, region, scene) for tags in (row['tags'], row['limits']))
 
 
-def guidance(root, options, excerpt, previous='', n=1, calendar=None):
+def guidance(root, options, excerpt, previous='', n=1, calendar=None, storyline='主线'):
     with storage() as db:
         year = lexicon.story(db, str(root.resolve()), n, calendar)['year']
     options = options or {}
@@ -298,6 +298,8 @@ def guidance(root, options, excerpt, previous='', n=1, calendar=None):
         raise ValueError('请检查人物与热梗设置')
     limit = LEVELS[level]
     hints = [f'故事发生在公元 {year} 年，言谈符合当时背景，避免年代穿帮。'] if year else []
+    if options.get('ensemble'):
+        hints.append(craft.ensemble(root, n, options['ensemble'], storyline))
     if options.get('author'):
         hints.append(craft.profile(root, n, options['author'])['text'])
     if name:

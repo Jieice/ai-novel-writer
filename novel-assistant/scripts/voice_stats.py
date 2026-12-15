@@ -31,6 +31,10 @@ def describe(rows, chosen):
     lines = [r['text'] for r in rows if r['id'] in chosen]
     if len(lines) != len(chosen):
         raise ValueError('台词或章节版本已变化，请重新分析口吻')
+    return summarize(lines)
+
+
+def summarize(lines, *, openings=True):
     sentences = [s for line in lines for s in re.findall(r'[^。！？!?…]+[。！？!?…]*', line)]
     if not sentences:
         raise ValueError('样本里没有可分析的句子')
@@ -41,6 +45,8 @@ def describe(rows, chosen):
     endings = Counter(s[-1] for s in words if s and s[-1] in '啊嘛呢吧呀啦呗哦哎哇哟吗呐咯')
     starts = Counter(m[1] for line in lines if (m := re.match(r'([\u4e00-\u9fff]{1,6})[，,！!。]', line)))
     for label, stats in [('句末语气词', endings), ('重复开头', starts)]:
+        if not openings and label == '重复开头':
+            continue
         phrases = [f'「{word}」{count}次' for word, count in stats.most_common(3) if count >= 2]
         if phrases:
             info.append(label + '、'.join(phrases))
