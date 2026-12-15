@@ -125,18 +125,22 @@ def manage(root, data):
         if (not isinstance(selected, list) or not selected or any(type(n) is not int or n not in changes for n in selected)
                 or len(set(selected)) != len(selected)):
             raise ValueError('请选择预览中需要整理的章节')
-        bodies = {}
-        versions = {r['n']: r['id'] for r in rows}
-        for n in selected:
-            body = db.execute('SELECT body FROM versions WHERE id=?', (versions[n],)).fetchone()[0]
-            if memory.chapter(root, n).read_text(encoding='utf-8-sig') != body:
-                raise ValueError(f'第{n}章正文在外部修改过，请先同步后重新预览')
-            bodies[n] = body
-        # 同一写事务中先校验快照，再生成所有版本；任何一步失败都回滚。
-        backup = archives.pack(root)
-        for n in sorted(selected):
-            if memory.chapter(root, n).read_text(encoding='utf-8-sig') != bodies[n]:
-                raise ValueError(f'第{n}章在备份时已修改，请重新核对')
-            memory.record(db, n, bodies[n], changes[n])
-        memory.publish_memory(root, db, memory.overview(db))
+        return commit_changes(root, db, rows, changes, selected)
+
+
+def commit_changes(root, db, rows, changes, selected):
+    bodies = {}
+    versions = {r['n']: r['id'] for r in rows}
+    for n in selected:
+        body = db.execute('SELECT body FROM versions WHERE id=?', (versions[n],)).fetchone()[0]
+        if memory.chapter(root, n).read_text(encoding='utf-8-sig') != body:
+            raise ValueError(f'第{n}章正文在外部修改过，请先同步后重新预览')
+        bodies[n] = body
+    # 同一写事务中先校验快照，再生成所有版本；任何一步失败都回滚。
+    backup = archives.pack(root)
+    for n in sorted(selected):
+        if memory.chapter(root, n).read_text(encoding='utf-8-sig') != bodies[n]:
+            raise ValueError(f'第{n}章在备份时已修改，请重新核对')
+        memory.record(db, n, bodies[n], changes[n])
+    memory.publish_memory(root, db, memory.overview(db))
     return dict(backup=str(backup), count=len(selected))

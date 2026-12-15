@@ -1,0 +1,277 @@
+(() => {
+  const panel = el('ledger'), list = el('ledger-results'), detail = el('ledger-detail')
+  const search = el('ledger-search'), filter = el('ledger-filter'), work = el('ledger-work')
+  const help = {
+    记忆溯源:'选择一条记忆核对来源。选中原句可绑定摘录，摘录仅对应当前章节版本。',
+    人物身份:'在世界观中登记身份和别名。关系填写「前世」「转世」「真名」「化名」「伪装身份」时，左边是右边的对应身份。关联不会合并人物认知。',
+    物品流转:'按章节显示全书共用的持有人或状态。在世界观的物品页填章前要求与本章变化，红色表示与已登记的章前状态不符。',
+    伏笔管理:'查看全书线索和历次回收。重新埋入会重置期限，当前进度以最后保存的章号为准。',
+    同章拆分:'选章后输入原档案全名。按条分配标记，留空保留原归属。跨章节批量改名请用档案整理。',
+    旧书体检:'按已登记的事实核对重名、遗漏、失效关联和冲突。点击查看原章记录，可逐条预览修正。跨线差异与年代请看全书审查。'
+  }
+  let book, tab, rows, chapter
+  const info = text => put('ledger-info',text)
+  const action = fn => run(async () => {
+    info('')
+    try { await fn() } catch (e) { put(panel.open ? 'ledger-info' : 'notice',e.message) }
+  })
+  function button(text, click) {
+    const b = node('button',text)
+    b.onclick = click
+    return b
+  }
+  const wrap = (...children) => {
+    const box = node('div','')
+    box.className = 'pack-controls'
+    box.append(...children)
+    return box
+  }
+  const record = id => book.records[id]
+  const label = r => '第' + r.n + '章 · ' + r.line + ' · ' + r.path.join(' / ') + ' · ' + r.value
+  const data = n => ({n,revision:book.versions[n]})
+  const sourceButton = r => button(r.pinned ? '已标摘录' : '查原文',() => source(r))
+  const offsets = (body, span) => span.map(i=>[...body].slice(0,i).join('').length)
+  function jump(n, range, span) {
+    action(async () => {
+      if (dirty) throw Error('请先保存当前草稿，再跳转。')
+      const target = await api('load',{n})
+      if (target.revision !== book.versions[n]) throw Error('章节已变化，请刷新记忆中心。')
+      panel.close()
+      render(target)
+      if (span) range = offsets(el('body').value, span)
+      if (range) {
+        const body = el('body')
+        body.focus()
+        body.setSelectionRange(...range)
+        body.scrollTop = Math.max(0, body.scrollHeight * range[0] / Math.max(1, body.value.length) - body.clientHeight/3)
+      }
+    })
+  }
+  function showDetail(title) {
+    work.hidden = true
+    detail.hidden = false
+    detail.replaceChildren(wrap(button('返回列表',back),node('strong',title)))
+    detail.scrollTop = 0
+    info('')
+  }
+  function back() {
+    if (tab === '同章拆分') return choose(tab)
+    detail.hidden = true
+    work.hidden = false
+    info('')
+  }
+  function source(r) {
+    action(async () => {
+      const fields = {...data(r.n),path:r.path}
+      const {body,pin} = await api('ledger_source',fields)
+      showDetail(label(r))
+      const area = node('textarea',''), query = node('input',''), note = node('p','')
+      area.readOnly = true
+      area.value = body
+      area.setAttribute('aria-label','来源章节原文')
+      query.setAttribute('aria-label','查找原文')
+      query.placeholder = '输入原文关键词'
+      const name = String(r.path[1] || '').split('/').at(-1).replace(/（[^（）]+）$/,'')
+      query.value = typeof r.value === 'string' && body.includes(r.value) ? r.value : name
+      const highlight = (a,b) => {
+        area.focus()
+        area.setSelectionRange(a,b)
+        area.scrollTop = Math.max(0, area.scrollHeight * a / Math.max(1, body.length) - area.clientHeight/3)
+      }
+      function find() {
+        const q = query.value
+        if (!q) return info('请输入要查找的原文。')
+        let pos = body.indexOf(q,area.selectionEnd)
+        if (pos < 0) pos = body.indexOf(q)
+        if (pos < 0) return info('未找到字面匹配，请手动选择原句。')
+        highlight(pos,pos+q.length)
+        info(body.lastIndexOf(q) === body.indexOf(q) ? '关键词命中，请核对后再绑定。' : '有多处匹配，点下一处逐一核对。')
+      }
+      const save = clear => action(async () => {
+        const a = area.selectionStart, b = area.selectionEnd
+        if (!clear && a === b) throw Error('请先在原文中选中摘录。')
+        const start = [...body.slice(0,a)].length, quote = body.slice(a,b)
+        await api('ledger_pin',{...fields,clear,start,stop:start+[...quote].length,quote})
+        r.pinned = !clear
+        note.textContent = clear ? '已解除绑定。' : '已绑定当前版本。'
+        draw()
+      })
+      detail.append(wrap(query,button('下一处',find)),area,note,wrap(button('绑定选段',()=>save(false)),
+        button('解除绑定',()=>save(true)),button('打开原章',()=>jump(r.n,[area.selectionStart,area.selectionEnd]))))
+      note.textContent = pin ? '作者已绑定的摘录' : '尚未绑定，关键词匹配仅供参考。'
+      if (pin) highlight(...offsets(body,pin))
+      else if (query.value) find()
+    })
+  }
+  function previewForm(getFields) {
+    const result = node('div','')
+    detail.oninput = () => result.replaceChildren()
+    const preview = button('预览修正',()=>action(async () => {
+      if (dirty) throw Error('请先保存当前草稿。')
+      const fields = getFields()
+      const plan = await api('ledger_preview',fields)
+      result.replaceChildren()
+      for (const [key,a,b] of plan.edits) result.append(node('strong',key),changeCard(a,b))
+      for (const message of plan.warnings) result.append(node('p',message))
+      const save = button('备份并保存本章',()=>action(async () => {
+        if (dirty || !confirm('保存第' + fields.n + '章的新版本？正文不变，旧版本的摘录需要重新绑定。')) return
+        const saved = await api('ledger_apply',{...fields,stamp:plan.stamp})
+        result.replaceChildren()
+        const message = '已保存，备份在 ' + saved.backup
+        try {
+          render(await api('load'))
+          book = await api('ledger')
+          choose(tab)
+          info(message)
+        } catch { info(message + '，请刷新页面。') }
+      }))
+      save.className = 'primary'
+      result.append(save)
+      result.scrollIntoView({block:'nearest'})
+    }))
+    detail.append(preview,result)
+  }
+  function repair(r) {
+    showDetail('修正第' + r.n + '章 · ' + r.path.join(' / '))
+    const value = node('textarea',''), key = node('input','')
+    value.setAttribute('aria-label','修正值')
+    value.value = r.value
+    if (r.path.length === 2) {
+      key.value = r.path[1]
+      key.setAttribute('aria-label','记录名称')
+      detail.append(node('p','仅改这一条。跨章改名请用档案整理。'),key)
+    }
+    detail.append(node('p','修正值'),value)
+    previewForm(()=>({...data(r.n),mode:'repair',path:r.path,value:value.value,
+      ...(r.path.length === 2 ? {key:key.value} : {})}))
+  }
+  function split(n,old) {
+    action(async () => {
+      const fields = {...data(n),mode:'split',old}
+      const {slots} = await api('ledger_slots',fields)
+      if (!slots.length) throw Error('本章没有匹配的记录，请核对完整姓名。')
+      showDetail('第' + n + '章 · ' + old)
+      detail.append(node('p','输入医生、船长等区分标记。留空保留原归属。请核对同名状态和物品持有人。'))
+      const inputs = slots.map(({path,value,side})=>{
+        const row = node('label',path.join(' / ') + (path[0]==='关系' ? ' · 第'+(side+1)+'人' : '') + ' · ' + value)
+        row.className = 'ledger-slot'
+        const input = node('input','')
+        input.placeholder = '区分标记'
+        row.append(input)
+        detail.append(row)
+        return input
+      })
+      previewForm(()=>({...fields,choices:inputs.map(i=>i.value.trim())}))
+    })
+  }
+  function chapterRecords(n) {
+    choose('记忆溯源')
+    chapter = n
+    put('ledger-help','仅显示第' + n + '章，重新选择记忆溯源可查看全部。')
+    draw()
+  }
+  function draw() {
+    const q = search.value.trim().toLowerCase()
+    const matches = rows.filter(x=>(!chapter || x.n === chapter) && (!filter.value || x.kind === filter.value) && x.text.toLowerCase().includes(q))
+    put('ledger-count',matches.length + ' 条')
+    list.replaceChildren()
+    list.scrollTop = 0
+    if (!matches.length) list.append(node('p',rows.length ? '没有匹配项。' : '暂无记录。'))
+    let start = 0
+    function append() {
+      for (const x of matches.slice(start,start+50)) {
+        const card = node('section','')
+        card.append(node('strong',x.title))
+        if (x.r) {
+          const r = x.r, actions = wrap(sourceButton(r),button('打开原章',()=>jump(r.n)))
+          if (r.path[0] !== '长篇记忆') actions.append(button('修正',()=>repair(r)))
+          card.append(actions)
+        } else if (x.issue) {
+          const i = x.issue, actions = wrap(button('本章记录',()=>chapterRecords(i.n)),
+            button(i.span ? '定位原句' : '打开原章',()=>jump(i.n,null,i.span)))
+          if (i.record != null) actions.prepend(button('修正',()=>repair(record(i.record))))
+          card.append(actions)
+        } else {
+          const fold = node('details','')
+          fold.append(node('summary','查看历次记录 · ' + x.history.length))
+          for (const step of x.history) {
+            const r = step.r
+            const line = wrap(node('span',step.text),sourceButton(r),button('修正',()=>repair(r)))
+            if (step.warn) line.classList.add('ledger-warn')
+            fold.append(line)
+          }
+          card.append(fold)
+        }
+        list.append(card)
+      }
+      start += 50
+      if (start < matches.length) {
+        const more = button('继续查看',()=>{more.remove(); append()})
+        list.append(more)
+      }
+    }
+    append()
+  }
+  function choose(name) {
+    tab = name
+    chapter = null
+    search.value = ''
+    if (tab !== '同章拆分') back()
+    for (const b of el('ledger-tabs').children) b.setAttribute('aria-pressed',b.textContent === name)
+    put('ledger-help',help[name])
+    if (name === '同章拆分') {
+      showDetail('同章拆分')
+      const select = node('select',''), who = node('input','')
+      select.setAttribute('aria-label','拆分章节')
+      for (const n of Object.keys(book.versions)) select.add(new Option('第'+n+'章',n))
+      if (book.versions[page.number]) select.value = page.number
+      who.placeholder = '原档案全名，如李明'
+      who.setAttribute('aria-label','原档案全名')
+      if (!select.options.length) return detail.replaceChildren(node('p','保存首章后即可拆分。'))
+      detail.replaceChildren(node('p',help[name]),wrap(select,who,button('读取本章归属',()=>split(Number(select.value),who.value.trim()))))
+      return
+    }
+    if (name === '旧书体检') {
+      rows = book.issues.map(i=>({issue:i,kind:i.kind,title:'第'+i.n+'章 · '+i.kind+' · '+i.message}))
+    } else if (name === '物品流转') {
+      rows = book.items.map(item=>{
+        const history = item.history.map(step=>{
+          const r = record(step.record), requires = step.requires
+          const text = '第'+r.n+'章 · '+r.line+' · '+(step.previous || '未登记') +
+            (r.path[0]==='规则' ? ' → ' + r.value : ' · 仅核对') + (requires ? ' · 章前要求 '+requires : '')
+          return {r,text,warn:requires && requires!==step.previous}
+        })
+        const kind = history.some(h=>h.warn) ? '需核对' : '已有记录'
+        return {title:item.name+' · '+(item.current || '未登记')+' · '+kind,kind,history}
+      })
+    } else if (name === '伏笔管理') {
+      rows = book.clues.map(c=>({title:c.name+' · '+c.status+(c.first?' · 第'+c.first+'章开始':'')+
+        (c.due?' · 期限第'+c.due+'章':''),kind:c.status,history:c.history.map(i=>({r:record(i),text:label(record(i))}))}))
+    } else {
+      rows = (name==='人物身份' ? book.links.map(record) : book.records).map(r=>{
+        let title = label(r)
+        if (name === '人物身份' && r.path[0] === '别名') title += ' · ' + (Object.hasOwn(book.aliases,r.path[1]) ? '当前指向 '+book.aliases[r.path[1]] : '指向待核对')
+        if (name === '人物身份' && r.path[0] === '关系') {
+          const [a,b] = r.path[1].split('/')
+          title = '第'+r.n+'章 · '+r.line+' · '+a+' 是 '+b+' 的'+r.value
+        }
+        return {r,n:r.n,kind:r.path[0],title}
+      }).reverse()
+    }
+    for (const x of rows) x.text = x.title + ' ' + (x.history || []).map(h=>h.text).join(' ')
+    filter.replaceChildren(new Option('全部类别',''),...[...new Set(rows.map(x=>x.kind))].map(k=>new Option(k,k)))
+    draw()
+  }
+  const open = name => action(async () => {
+    book = await api('ledger')
+    choose(name)
+    if (!panel.open) panel.showModal()
+  })
+  for (const name of Object.keys(help)) el('ledger-tabs').append(button(name,()=>choose(name)))
+  search.oninput = filter.onchange = draw
+  el('open-ledger').onclick = ()=>open('记忆溯源')
+  el('open-checkup').onclick = ()=>open('旧书体检')
+  el('ledger-refresh').onclick = ()=>open(tab)
+  el('ledger-close').onclick = ()=>panel.close()
+  panel.oncancel = e=>{if (busy) e.preventDefault()}
+})()

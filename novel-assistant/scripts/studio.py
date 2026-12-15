@@ -13,6 +13,7 @@ from review import inspect_chapter, inspect_text
 import era_audit
 import continuity
 import organize
+import story_ledger
 import identity
 import recorder
 import team
@@ -249,6 +250,12 @@ def dispatch(root, data, models=None):
         return continuity.preview(root, n, data['facts'])
     if op == 'audit':
         return continuity.audit(root)
+    if op == 'ledger':
+        return story_ledger.catalog(root)
+    if op in ('ledger_source', 'ledger_pin'):
+        return story_ledger.source(root, data)
+    if op in ('ledger_slots', 'ledger_preview', 'ledger_apply'):
+        return story_ledger.edit(root, data)
     if op in ('organize_list', 'organize_preview', 'organize_apply'):
         return organize.manage(root, data)
     if op == 'impact':
@@ -358,6 +365,7 @@ class Handler(BaseHTTPRequestHandler):
                   '/insights.js': ('insights.js', 'text/javascript'),
                   '/team.js': ('team.js', 'text/javascript'),
                   '/organize.js': ('organize.js', 'text/javascript'),
+                  '/ledger.js': ('ledger.js', 'text/javascript'),
                   '/world.js': ('world.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         if self.path not in assets:
             return self.send_error(404)
