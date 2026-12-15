@@ -27,7 +27,7 @@ def shared_storyline_findings(timeline):
                 latest.setdefault((group, key), {})[line] = (chapter, value)
         for name, profile in facts.get('人物', {}).items():
             for field, value in profile.items():
-                if field not in ('出场', '年龄', '生死', '所在地', '最短路程小时'):
+                if field not in ('出场', '生日', '年龄', '生死', '所在地', '最短路程小时'):
                     latest.setdefault(('人物资料/' + field, name), {})[line] = (chapter, value)
         for key, change in facts.get('收支', {}).items():
             balance, _ = accounts.setdefault((key, line), [0, chapter])

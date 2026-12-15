@@ -120,6 +120,20 @@ class WorldTest(unittest.TestCase):
         self.assertTrue(any('阿禾' in item['message'] and '性格' in item['message'] for item in cross_line))
         self.assertTrue(any('阿禾/目标' in item['message'] and '救出妹妹' in item['message'] for item in cross_line))
 
+    def test_audit_ignores_storyline_specific_birthdays(self):
+        self.save(1, {'故事线': '东线',
+                      '人物': {'阿禾': {'生日': '1990-01-01'}}})
+        self.save(2, {'故事线': '西线',
+                      '人物': {'阿禾': {'生日': '1991-01-01'}}})
+        self.save(3, {'故事线': '东线',
+                      '人物': {'阿禾': {'生日': '1992-01-01'}}})
+        result = self.call('audit')
+        self.assertEqual(result['storylines'], 2)
+        self.assertFalse(any(item['kind'] == '故事线' and '生日' in item['message']
+                             for item in result['findings']))
+        self.assertTrue(any(item['kind'] == '生日' and item['conflict']
+                            for item in result['findings']))
+
     def test_audit_limits_long_cross_line_labels(self):
         key, value = '目标' * 400, '谜底' * 400
         self.save(1, {'故事线': '东线', '状态': {key: value}})
