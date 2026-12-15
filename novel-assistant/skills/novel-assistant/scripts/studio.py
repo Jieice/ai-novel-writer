@@ -12,6 +12,7 @@ from export import export, export_book
 from review import inspect_chapter, inspect_text
 import era_audit
 import continuity
+import organize
 import identity
 import recorder
 import team
@@ -248,6 +249,8 @@ def dispatch(root, data, models=None):
         return continuity.preview(root, n, data['facts'])
     if op == 'audit':
         return continuity.audit(root)
+    if op in ('organize_list', 'organize_preview', 'organize_apply'):
+        return organize.manage(root, data)
     if op == 'impact':
         return continuity.impact(root, n, data)
     if op == 'repair_preview':
@@ -350,6 +353,7 @@ class Handler(BaseHTTPRequestHandler):
                   '/notebook.js': ('notebook.js', 'text/javascript'),
                   '/insights.js': ('insights.js', 'text/javascript'),
                   '/team.js': ('team.js', 'text/javascript'),
+                  '/organize.js': ('organize.js', 'text/javascript'),
                   '/world.js': ('world.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         if self.path not in assets:
             return self.send_error(404)

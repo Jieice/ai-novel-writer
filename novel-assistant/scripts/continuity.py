@@ -1,4 +1,5 @@
 """用已保存版本做全书复核，工作台预览只替换本章内存中的事实。"""
+from collections import Counter
 from itertools import chain
 from hashlib import sha256
 import json
@@ -35,7 +36,7 @@ def shared_storyline_findings(timeline):
                 latest.setdefault((group, key), {})[line] = (chapter, value)
         for name, profile in facts.get('人物', {}).items():
             for field, value in profile.items():
-                if field not in ('出场', '生日', '年龄', '生死', '所在地', '最短路程小时'):
+                if field not in world.VISUAL and field not in ('出场', '生日', '年龄', '生死', '所在地', '最短路程小时'):
                     latest.setdefault(('人物资料/' + field, name), {})[line] = (chapter, value)
         for key, change in facts.get('收支', {}).items():
             balance, _, transactions = accounts.setdefault((key, line), [0, chapter, []])
@@ -214,13 +215,16 @@ def impact(root, n, data):
 
     def replay(encoded):
         result = memory.replay((dict(n=n, facts=encoded) if r['n'] == n else r for r in rows), volumes=parts)
-        return {(r['chapter'], r['kind'], r['message']) for r in result['findings'] if r['chapter'] > n}
+        return {(r['chapter'], r['kind'], r['message'], r['conflict'])
+                for r in result['findings'] if r['chapter'] > n}
 
     before, after = fact_keys(json.loads(old['facts'])), fact_keys(facts)
     changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
-    reasons = {}
+    reasons, conflicts = {}, set()
     if changed:
-        for chapter, kind, message in sorted(replay(json.dumps(facts)) - replay(old['facts'])):
+        for chapter, kind, message, conflict in sorted(replay(json.dumps(facts)) - replay(old['facts'])):
+            if conflict:
+                conflicts.add(chapter)
             reasons.setdefault(chapter, []).append(f'新增提示 · {kind} · {message}')
     terms = set(query.split())
     for group, key in changed:
@@ -232,8 +236,20 @@ def impact(root, n, data):
     ordered = sorted(terms, key=lambda t: (-len(t), t))
     # 只在改动部分与后文重复出现的字词上提示，不能据此判定冲突。
     pairs = recall.pairs(old['body']) ^ recall.pairs(body) if body != old['body'] else set()
+    # 编号不按两字片段匹配，避免第9号和第90号互相命中。仍可手动搜索完整编号。
+    pairs = {t for t in pairs if not any(c.isdigit() for c in t)}
     groups = {'前提': '状态', '知情前提': '认知', '规则前提': '规则', '期限': '伏笔'}
     changed_keys = {(groups.get(g,g), k) for g,k in changed if k}
+    # 每章一票，避免同一段反复出现使普通词压过稀有线索。
+    counts = Counter()
+    candidates = {}
+    if pairs:
+        for saved in later:
+            text = saved['body']
+            present = {t for t in pairs if t in text} if len(pairs) ** 2 < len(text) else pairs & recall.pairs(text)
+            candidates[saved['n']] = present
+            counts.update(present)
+    levels = ['冲突', '新增提示', '关联记录', '字词', '常见字词']
     hits = []
     for row, saved in zip((r for r in rows if r['n'] > n), later):
         chapter, text = row['n'], saved['body']
@@ -243,12 +259,23 @@ def impact(root, n, data):
             if (groups.get(group,group), key) in changed_keys:
                 notes.append(f'关联记录 · {group} · {key}')
         match = next((t for t in ordered if t in text), '')
-        if not match and pairs:
-            match = next((text[i:i+2] for i in range(len(text)-1) if text[i:i+2] in pairs), '')
+        if chapter in conflicts:
+            level = '冲突'
+        elif chapter in reasons:
+            level = '新增提示'
+        else:
+            level = '关联记录' if notes else '字词'
+        if not match and candidates.get(chapter):
+            match = min(candidates[chapter], key=lambda t: (counts[t], t))
+            if not notes and counts[match] > 1 and counts[match] * 2 > len(later):
+                level = '常见字词'
         if match:
             pos = text.index(match)
             notes.append(f'原文提及「{short_label(match)}」 · ' + text[max(0,pos-20):pos+40])
         if notes:
-            hits.append(dict(chapter=chapter, line=following.get('故事线','主线'), reasons=notes, title=match))
-    hits.sort(key=lambda hit: not hit['reasons'][0].startswith('新增提示'))
-    return dict(base=old['id'], draft=draft, scanned=len(later), hits=hits)
+            hits.append(dict(chapter=chapter, line=following.get('故事线','主线'), reasons=notes, title=match, level=level))
+    hits.sort(key=lambda hit: levels.index(hit['level']))
+    common = sum(hit['level'] == '常见字词' for hit in hits)
+    if common and data.get('showCommon') is not True:
+        hits = hits[:-common]
+    return dict(base=old['id'], draft=draft, scanned=len(later), common=common, hits=hits)

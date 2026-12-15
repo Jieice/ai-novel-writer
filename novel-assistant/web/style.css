@@ -199,7 +199,7 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #export-form input,#export-form select{font:inherit;background:var(--paper);color:var(--ink);border:1px solid var(--edge);border-radius:6px;padding:8px}
 #export-result{color:var(--sea);user-select:all}
 
-#volumes{width:100%;margin:0 0 12px;color:var(--sea)}#new{margin-bottom:6px}
+#volumes{width:100%;margin:0;color:var(--sea)}#new{margin-bottom:6px}
 #list summary{color:var(--sea);font-weight:600;overflow-wrap:anywhere;padding:7px 0;border-bottom:1px solid var(--line)}
 #volume-panel{width:min(630px,95vw)}#volume-rows{max-height:48dvh;overflow:auto}
 #volume-rows div{display:grid;grid-template-columns:minmax(5em,1fr) minmax(0,3fr) auto;gap:6px;margin:8px 0}
@@ -297,3 +297,14 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #impact-results button{display:block;text-align:left;width:100%;margin:6px 0;overflow-wrap:anywhere}
 #impact-results span{display:block;color:var(--muted);margin-top:4px}
 @media(max-width:600px){.edit-pair{grid-template-columns:1fr}#impact-panel{padding:14px}#audit-results .audit-review-controls label{flex-wrap:wrap;min-width:0}}
+
+#organize-panel{max-height:92dvh;overflow-wrap:anywhere}
+#organize-form{display:grid;grid-template-columns:1fr 1.5fr 2fr auto;gap:10px;align-items:end}
+#organize-form label{min-width:0}
+#organize-form input,#organize-form select,#impact-level{display:block;font:inherit;color:var(--ink);background:var(--paper);padding:8px;border:1px solid var(--edge);border-radius:6px;width:100%}
+#impact-level{display:inline-block;width:auto}.impact-options,#organize-actions:not([hidden]){display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+#organize-results{max-height:42dvh;overflow:auto;margin-top:10px}
+#organize-results section{padding:10px 14px;margin:6px 0;background:var(--card);border:1px solid var(--edge);border-radius:8px}
+#organize-results label{display:block;color:var(--sea);font-weight:600;cursor:pointer}
+#organize-results del{color:var(--past)}#organize-results ins{color:var(--present)}
+@media(max-width:680px){#organize-form{grid-template-columns:1fr 1fr}#organize-panel{padding:14px}}

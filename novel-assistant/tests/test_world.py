@@ -79,6 +79,108 @@ class WorldTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call('repair_preview', 2, reviewId=item['id'], value='1.5')
 
+    def test_impact_hides_common_pairs_but_keeps_conflicts(self):
+        first = self.save(1, {'规则': {'城门': '开'}}, '下雨。铜锁。')
+        self.save(2, {}, '下雨。')
+        self.save(3, {}, '下雨。铜锁。')
+        self.save(4, {'规则前提': {'城门': '开'}}, '下雨。')
+        update = dict(revision=first['revision'], body='天晴。', facts={'规则': {'城门': '关'}})
+        result = self.call('impact', **update)
+        self.assertEqual(result['common'], 1)
+        self.assertEqual([(r['chapter'], r['level']) for r in result['hits']], [(4, '冲突'), (3, '字词')])
+        self.assertEqual(self.call('impact', showCommon=True, **update)['hits'][-1]['level'], '常见字词')
+        self.assertEqual(len(self.call('impact', query='下雨', **update)['hits']), 3)
+
+    def test_impact_numeric_fragments_need_explicit_query(self):
+        first = self.save(1, {}, '第9号。')
+        self.save(2, {}, '第90号。')
+        self.save(3, {}, '第9号。')
+        fields = dict(body='新的编号。', facts={}, revision=first['revision'])
+        self.assertFalse(self.call('impact', **fields)['hits'])
+        self.assertEqual([r['chapter'] for r in self.call('impact', query='第9号', **fields)['hits']], [3])
+
+    def test_visuals_are_local_to_line(self):
+        self.save(1, {'人物': {'阿禾': {'身份': '船工', '外貌': '长发', '服装': '蓝衣', '标志性道具': '铜锁'}}})
+        other = self.save(2, {'故事线': '支线', '人物': {'阿禾': {'服装': '绿衣'}}})
+        self.assertEqual(other['state']['人物']['阿禾'], {'身份': '船工', '服装': '绿衣'})
+        self.save(3, {'叙事': '回忆', '人物': {'阿禾': {'服装': '白衣'}}})
+        main = self.save(4, {})
+        self.assertEqual(main['state']['人物']['阿禾']['服装'], '蓝衣')
+        self.assertEqual(main['origins']['阿禾']['标志性道具'], 1)
+        self.assertFalse(any(r['kind'] == '故事线' for r in self.call('audit')['findings']))
+
+    def test_organize_people_subset_and_recover(self):
+        original = {'人物': {'李明': {'身份': '医生'}, '李明远': {'身份': '乘客'}}, '别名': {'老李': '李明'},
+                    '认知': {'李明/潮汐': '知道'}, '收支': {'李明/银钱': 5}, '关系': {'李明远/李明': '朋友'},
+                    '规则': {'物品/铜锁': '李明'}, '状态': {'李明/能力/游泳': '已掌握'}}
+        self.save(1, original, '李明走了。')
+        self.save(2, {'人物': {'李明': {'身份': '船长'}}})
+        fields = dict(kind='人物', old='李明', new='李明（医生）')
+        plan = self.call('organize_preview', **fields)
+        self.assertEqual([r['n'] for r in plan['rows']], [1, 2])
+        self.assertIn('医生', plan['rows'][0]['summary'])
+        self.assertIn('船长', plan['rows'][1]['summary'])
+        self.assertEqual(self.call('load')['facts'], original)
+        result = self.call('organize_apply', **fields, stamp=plan['stamp'], selected=[1])
+        saved = self.call('load')
+        self.assertEqual(saved['body'], '李明走了。')
+        self.assertEqual(len(saved['history']), 2)
+        self.assertEqual(self.call('load', 2)['facts']['人物']['李明']['身份'], '船长')
+        self.assertEqual(saved['facts']['别名']['老李'], '李明（医生）')
+        self.assertEqual(saved['facts']['认知']['李明（医生）/潮汐'], '知道')
+        self.assertEqual(saved['facts']['规则']['物品/铜锁'], '李明（医生）')
+        self.assertEqual(saved['facts']['关系']['李明远/李明（医生）'], '朋友')
+        self.assertEqual(saved['facts']['状态']['李明（医生）/能力/游泳'], '已掌握')
+        self.assertEqual(saved['state']['余额'], {'李明（医生）/银钱': 5})
+        clone = self.root.parent / '整理前'
+        archives.recover(Path(result['backup']), clone)
+        self.assertEqual(dispatch(clone, dict(op='load', n=1))['facts'], original)
+
+    def test_organize_entity_references(self):
+        self.save(1, {'地点': '云城', '人物': {'李明': {'所在地': '云城', '标志性道具': '铜锁'}},
+                      '规则': {'地点/云城': '开', '物品/铜锁': '李明'}, '伏笔': {'来信': '埋入'}})
+        self.save(2, {'规则前提': {'地点/云城': '开'}, '收支': {'李明/铜锁': 1}, '期限': {'来信': 7}})
+        for kind, old in [('地点', '云城'), ('物品', '铜锁'), ('伏笔', '来信')]:
+            fields = dict(kind=kind, old=old, new=old + '（北）')
+            plan = self.call('organize_preview', **fields)
+            self.call('organize_apply', **fields, stamp=plan['stamp'], selected=[1, 2])
+        first, last = self.call('load')['facts'], self.call('load', 2)['facts']
+        self.assertEqual(first['地点'], '云城（北）')
+        self.assertEqual(first['人物']['李明'], {'所在地': '云城（北）', '标志性道具': '铜锁（北）'})
+        self.assertEqual(last['规则前提'], {'地点/云城（北）': '开'})
+        self.assertEqual(last['收支'], {'李明/铜锁（北）': 1})
+        self.assertEqual(last['期限'], {'来信（北）': 7})
+
+    def test_organize_rejects_target_in_item_or_alias(self):
+        self.save(1, {'人物': {'甲': {'身份': '水手'}}, '别名': {'小甲': '甲'}})
+        self.save(2, {'规则前提': {'物品/铜锁': '乙'}, '规则': {'物品/船票': '丙'}})
+        for target in ('乙', '丙', '小甲（船长）'):
+            with self.assertRaisesRegex(ValueError, '已有记录'):
+                self.call('organize_preview', kind='人物', old='甲', new=target)
+
+    def test_organize_rejects_stale_collision_and_failed_batch(self):
+        self.save(1, {'人物': {'甲': {'身份': '医生'}, '乙': {'身份': '船长'}}})
+        self.save(2, {'认知': {'甲/潮汐': '知道'}})
+        with self.assertRaises(ValueError):
+            self.call('organize_preview', kind='人物', old='甲', new='乙')
+        fields = dict(kind='人物', old='甲', new='丙')
+        plan = self.call('organize_preview', **fields)
+        fields.update(stamp=plan['stamp'], selected=[1, 2])
+        for method in ('archives.pack', 'memory.publish_memory'):
+            with patch(method, side_effect=OSError('磁盘已满')), self.assertRaises(OSError):
+                self.call('organize_apply', **fields)
+            self.assertEqual(len(self.call('load')['history']), 1)
+            self.assertEqual(len(self.call('load', 2)['history']), 1)
+        disk = self.root / '正文卷/第1章.md'
+        old = disk.read_bytes()
+        disk.write_text('外部编辑。', encoding='utf8')
+        with self.assertRaisesRegex(ValueError, '外部修改'):
+            self.call('organize_apply', **fields)
+        disk.write_bytes(old)
+        self.save(3, {})
+        with self.assertRaisesRegex(ValueError, '重新预览'):
+            self.call('organize_apply', **fields)
+
     def test_dates_and_rewrite(self):
         original = self.save(1, {'日期': '2008-02-28', '人物': {'甲': {'生日': '1992-03-01', '身份': '船工'}}})
         self.assertEqual(original['ages'], {'甲': 15})

@@ -14,7 +14,7 @@ const hints = {
   规则前提:['御剑门槛','筑基'], 状态:['阿禾/境界','练气'], 前提:['阿禾/境界','筑基'],
 }
 const guidance = {
-  人物档案:'同名时分别填写固定标记，如医生、船长。关系、认知和收支沿用完整名称，如李明（医生）/阿宁。人物秘密不会自动变成其他人的认知。',
+  人物档案:'同名时分别填写固定标记，如医生、船长。关系、认知和收支沿用完整名称，如李明（医生）/阿宁。外貌、服装和标志性道具按故事线登记变化，回忆不改当前造型。人物秘密不会自动变成其他人的认知。',
   人物认知:'用「姓名/事项」登记本章变化。只有知道、已知、知情会带入下一章的人物视角。不知或怀疑会撤下该事项。知情前提按章前原名和原值核对。',
   时间线:'故事线留空为主线。日期与相隔天数二选一。回忆不推进日期，穿越会重设当前线的时间和人物动态。',
   长篇记忆:'全书记忆跨卷共享，本卷记忆只用于本卷同一故事线。锁定后，即使超出字符目标也会保留。沿用原名更新或废弃，保存后从下一章起生效。',
@@ -53,7 +53,7 @@ function addEntry(section, key='', value='') {
     row.append(input('姓名',tagged ? tagged[1] : key), input('区分标记',tagged?.[2],'同名时填写，如医生'),input('生日',value.生日,'1990-06-02 或 1990'),input('年龄',value.年龄,'手填周岁'),
       input('生死',value.生死,'',['','在世','死亡','复活','不明']))
     row.append(input('所在地',value.所在地,'本章人物所在地点'),input('最短路程小时',value.最短路程小时,'从上次所在地出发，整小时'))
-    for (const label of ['身份','性格','秘密','经历','出场']) row.append(input(label,value[label]))
+    for (const label of ['身份','性格','外貌','服装','标志性道具','秘密','经历','出场']) row.append(input(label,value[label]))
   } else {
     const [name, example] = hints[group]
     row.append(input('名称',key,name),input(group,value,example))
@@ -689,10 +689,13 @@ const impactPanel = el('impact-panel')
 el('impact-close').onclick = () => impactPanel.close()
 el('open-impact').onclick = () => {
   el('impact-query').value = ''
+  el('impact-level').value = ''
+  el('impact-common').checked = false
   impactPanel.showModal()
   analyzeImpact()
 }
 el('impact-form').onsubmit = e => { e.preventDefault(); analyzeImpact() }
+el('impact-common').onchange = el('impact-level').onchange = analyzeImpact
 function analyzeImpact() {
   run(async () => {
     const results = el('impact-results')
@@ -701,11 +704,15 @@ function analyzeImpact() {
     try {
       const facts = await readFacts()
       if (el('summary').value) facts.摘要 = el('summary').value
-      const report = await api('impact',{facts,body:el('body').value,query:el('impact-query').value})
+      const report = await api('impact',{facts,body:el('body').value,query:el('impact-query').value,
+        showCommon:el('impact-common').checked})
+      const level = el('impact-level').value
+      const hits = report.hits.filter(hit => !level || hit.level === level || (level === '字词' && hit.level === '常见字词'))
       put('impact-info','第' + page.number + '章 · v' + report.base + ' → ' + (report.draft ? '当前草稿' : 'v' + page.revision) +
-        ' · 已查后文 ' + report.scanned + ' 章，建议核对 ' + report.hits.length + ' 章。')
-      for (const hit of report.hits) {
-        const link = node('button','第' + hit.chapter + '章 · ' + hit.line)
+        ' · 已查后文 ' + report.scanned + ' 章，建议核对 ' + hits.length + ' 章。' +
+        (report.common && !el('impact-common').checked ? '已收起仅匹配常见字词的 ' + report.common + ' 章。' : ''))
+      for (const hit of hits) {
+        const link = node('button',hit.level + ' · 第' + hit.chapter + '章 · ' + hit.line)
         for (const reason of hit.reasons) link.append(node('span',reason))
         link.onclick = () => {
           if (!canLeave()) return

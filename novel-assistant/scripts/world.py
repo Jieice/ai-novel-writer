@@ -3,7 +3,8 @@ from datetime import date, timedelta
 import re
 
 
-FIELDS = ('生日', '年龄', '身份', '性格', '秘密', '经历', '生死', '出场', '所在地', '最短路程小时')
+VISUAL = ('外貌', '服装', '标志性道具')
+FIELDS = VISUAL + ('生日', '年龄', '身份', '性格', '秘密', '经历', '生死', '出场', '所在地', '最短路程小时')
 
 
 def valid_time(value):
@@ -198,7 +199,7 @@ def update_people(n, facts, people, sources, now, warn, line):
         for key, value in change.items():
             if key in ('出场', '最短路程小时'):
                 continue
-            if key in ('年龄', '生死', '所在地', '生日'):
+            if key in VISUAL or key in ('年龄', '生死', '所在地', '生日'):
                 if facts.get('叙事') != '回忆':
                     line.profiles.setdefault(name, {})[key] = value
                     line.origins.setdefault(name, {})[key] = n

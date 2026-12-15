@@ -1,6 +1,11 @@
 """启动本机工作台，退出时关闭本次进程创建的服务。"""
 from datetime import datetime
 import json
+import archives
+from era_sources import VERSION
+from http.client import HTTPException
+from queue import Empty, Queue
+import re
 import shelf
 import os
 from pathlib import Path
@@ -15,6 +20,20 @@ import webbrowser
 
 from novel import GENRES, init
 from studio import create_server
+
+
+RELEASES = 'https://github.com/Jieice/ai-novel-writer/releases/latest'
+
+
+def available_version():
+    request = Request(RELEASES, method='HEAD', headers={'User-Agent': 'ai-novel-writer/' + VERSION})
+    with build_opener().open(request, timeout=8) as response:
+        tag = response.geturl().removeprefix(RELEASES.removesuffix('latest') + 'tag/')
+    if not isinstance(tag, str) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag):
+        raise ValueError('版本号无法识别')
+    if tuple(map(int, tag[1:].split('.'))) > tuple(map(int, VERSION.split('.'))):
+        return tag
+    return ''
 
 
 class Launcher:
@@ -49,7 +68,8 @@ class Launcher:
         self.books.bind('<Return>', lambda e: self.resume())
         self.actions = tk.Frame(frame, bg='#f8f7f1')
         self.actions.pack(fill='x', pady=12)
-        for label, command in [('继续写作', self.resume), ('重新定位', self.locate), ('移出书架', self.remove)]:
+        for label, command in [('继续写作', self.resume), ('重新定位', self.locate), ('移出书架', self.remove),
+                               ('恢复备份', self.recover)]:
             ttk.Button(self.actions, text=label, command=command).pack(side='left', padx=3, ipady=3)
         self.back = ttk.Button(frame, text='返回书架', command=self.back_to_books)
         self.reload()
@@ -64,6 +84,78 @@ class Launcher:
         self.reopen = ttk.Button(frame, text='重新打开写作工作台', command=self.browser)
         self.folder = ttk.Button(frame, text='查看作品文件夹', command=lambda: os.startfile(self.server.root))
         ttk.Button(frame, text='退出', command=self.close).pack(side='bottom', anchor='e', pady=(16, 0))
+
+        updates = ttk.Frame(frame)
+        updates.pack(side='bottom', fill='x', pady=5)
+        self.update_text = tk.StringVar(value='当前版本 v' + VERSION)
+        ttk.Label(updates, textvariable=self.update_text).pack(side='left')
+        self.check = ttk.Button(updates, text='检查更新', command=self.check_update)
+        self.check.pack(side='right')
+        self.release_link = ttk.Button(updates, text='查看发布页', command=lambda: webbrowser.open(RELEASES))
+        self.release_link.pack(side='right', padx=6)
+        self.automatic = tk.BooleanVar(value=True)
+        ttk.Checkbutton(updates, text='启动时检查', variable=self.automatic,
+                        command=self.save_preference).pack(side='right', padx=6)
+        if sys.argv[1:] != ['--self-test']:
+            try:
+                with shelf.library() as db:
+                    pref = db.execute("SELECT value FROM preferences WHERE name='startup_check'").fetchone()
+                    self.automatic.set(not pref or pref[0] == '1')
+            except (OSError, sqlite3.Error):
+                self.automatic.set(False)
+            if self.automatic.get():
+                window.after_idle(self.check_update)
+
+    def save_preference(self):
+        try:
+            with shelf.library() as db:
+                db.execute("INSERT OR REPLACE INTO preferences VALUES ('startup_check', ?)",
+                           ('1' if self.automatic.get() else '0',))
+        except (OSError, sqlite3.Error):
+            self.update_text.set('无法保存检查偏好')
+
+    def check_update(self):
+        if self.check.instate(['disabled']):
+            return
+        self.check.state(['disabled'])
+        self.update_text.set('正在检查 GitHub 更新…')
+        result = Queue()
+
+        def query():
+            try:
+                tag = available_version()
+                result.put('发现新版 ' + tag if tag else '当前 v' + VERSION + '，暂无更新')
+            except (OSError, HTTPException, ValueError):
+                result.put('暂时无法检查更新，可继续写作')
+
+        def show():
+            try:
+                self.update_text.set(result.get_nowait())
+                self.check.state(['!disabled'])
+            except Empty:
+                self.window.after(150, show)
+
+        Thread(target=query, daemon=True).start()
+        show()
+
+    def recover(self):
+        if self.server:
+            return
+        selected = self.books.selection()
+        folder = Path(selected[0]) / '.novel/backups' if selected else None
+        source = filedialog.askopenfilename(title='选择自己信任的作品备份', filetypes=[('作品备份', '*.zip')],
+                                            initialdir=str(folder) if folder and folder.is_dir() else None)
+        if not source:
+            return
+        target = filedialog.asksaveasfilename(title='输入恢复副本的新目录名', confirmoverwrite=False)
+        if not target:
+            return
+        try:
+            archives.recover(Path(source), Path(target))
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            messagebox.showerror('恢复失败', str(exc))
+            return
+        self.launch(Path(target), False)
 
     def reload(self):
         self.books.delete(*self.books.get_children())
@@ -195,7 +287,7 @@ def self_test(window):
             app.start(book, new)
             try:
                 for asset in ('', 'app.js', 'world.js', 'recorder.js', 'drafts.js', 'outline.js', 'relations.js', 'team.js',
-                              'notebook.js', 'insights.js', 'scenarios.js', 'style.css'):
+                              'organize.js', 'notebook.js', 'insights.js', 'scenarios.js', 'style.css'):
                     with client.open(app.url + asset, timeout=10) as result:
                         if not result.read():
                             raise ValueError(asset)
