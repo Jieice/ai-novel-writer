@@ -61,6 +61,10 @@ def database(root):
         with db:
             db.execute('BEGIN IMMEDIATE')
             upgrade(db, path)
+            db.execute('''CREATE TABLE IF NOT EXISTS storyline_reviews(
+                finding_id TEXT PRIMARY KEY,
+                decision TEXT NOT NULL CHECK(decision IN ('shared', 'split')),
+                updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
         with db:
             db.execute('BEGIN IMMEDIATE')
             recover_files(root, db)

@@ -497,24 +497,64 @@ el('open-audit').onclick = () => run(async () => {
   put('notice','正在复核全书已保存的章节……')
   const {chapters, recorded, dated, storylines, findings} = await api('audit')
   put('notice','')
-  const kind = el('audit-kind'), conflict = el('audit-conflict'), list = el('audit-results')
-  const crossLine = findings.filter(row => row.kind === '故事线').length
+  const kind = el('audit-kind'), review = el('audit-review'), conflict = el('audit-conflict'), list = el('audit-results')
   const lineCount = Number.isInteger(storylines) ? storylines : 1
-  put('audit-stats','共 ' + chapters + ' 章、' + lineCount + ' 条故事线，' + recorded + ' 章有记录，' + dated + ' 章可查年代。' + crossLine + ' 条跨线记录待核对。人物、规则、关系、资产和伏笔按已登记事实复核。点击结果回到原章。')
+  function updateStats() {
+    const rows = findings.filter(row => row.kind === '故事线' && row.id)
+    const pending = rows.filter(row => !row.review).length
+    const shared = rows.filter(row => row.review === 'shared').length
+    const split = rows.filter(row => row.review === 'split').length
+    put('audit-stats','共 ' + chapters + ' 章、' + lineCount + ' 条故事线，' + recorded + ' 章有记录，' + dated + ' 章可查年代。跨线记录：待核对 ' + pending + '，确认共用 ' + shared + '，需要分线 ' + split + '。标记跟随本书保存，不改原始事实，来源变化后会重新提示。')
+  }
+  updateStats()
   kind.replaceChildren(new Option('全部类别',''), ...[...new Set(findings.map(r => r.kind))].map(k => new Option(k,k)))
   conflict.checked = false
   function show() {
-    const rows = findings.filter(r => (!kind.value || r.kind === kind.value) && (!conflict.checked || r.conflict))
+    const rows = findings.filter(r => (!kind.value || r.kind === kind.value) &&
+      (!review.value || (r.kind === '故事线' && r.id && (review.value === 'pending' ? !r.review : r.review === review.value))) &&
+      (!conflict.checked || r.conflict))
     list.replaceChildren(node('strong',rows.length ? rows.length + ' 条结果' : '当前范围内暂无疑点'))
     let start = 0
     const more = node('button','继续查看')
     function append() {
       more.remove()
       for (const r of rows.slice(start, start+50)) {
-        const button = node('button','第' + r.chapter + '章 · ' + r.kind + (r.conflict ? ' · 记录冲突' : ' · 待核对'))
+        const card = node('section','')
+        card.className = 'audit-result'
+        const status = r.conflict ? '记录冲突' : r.review === 'shared' ? '已确认共用' :
+          r.review === 'split' ? '需要分线' : '待核对'
+        const button = node('button','第' + r.chapter + '章 · ' + r.kind + ' · ' + status)
+        button.className = 'audit-result-jump'
         button.append(node('span',r.message))
         button.onclick = () => visitFinding(r)
-        list.append(button)
+        card.append(button)
+        if (r.kind === '故事线' && r.id) {
+          const controls = node('div','')
+          controls.className = 'audit-review-controls'
+          const label = node('label','处理状态')
+          const choice = node('select','')
+          choice.setAttribute('aria-label','跨线记录处理状态')
+          choice.append(new Option('待核对','pending'), new Option('确认共用','shared'),
+                        new Option('需要分线，手动沿用标记','split'))
+          choice.value = r.review || 'pending'
+          choice.onchange = async () => {
+            const previous = r.review || 'pending'
+            choice.disabled = true
+            try {
+              const saved = await api('audit_review',{reviewId:r.id,decision:choice.value})
+              r.review = saved.review
+              updateStats()
+              put('notice','跨线处理状态已保存到本书。')
+            } catch (error) {
+              choice.value = previous
+              put('notice',error.message)
+            } finally { choice.disabled = false }
+          }
+          label.append(choice)
+          controls.append(label)
+          card.append(controls)
+        }
+        list.append(card)
       }
       start += 50
       if (start < rows.length) list.append(more)
@@ -522,7 +562,7 @@ el('open-audit').onclick = () => run(async () => {
     more.onclick = append
     append()
   }
-  kind.onchange = conflict.onchange = show
+  kind.onchange = review.onchange = conflict.onchange = show
   show()
   auditPanel.showModal()
   auditPanel.scrollTop = 0

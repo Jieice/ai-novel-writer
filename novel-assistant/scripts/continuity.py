@@ -1,5 +1,6 @@
 """用已保存版本做全书复核，工作台预览只替换本章内存中的事实。"""
 from itertools import chain
+from hashlib import sha256
 import json
 
 import era_audit
@@ -11,6 +12,11 @@ import world
 def short_label(value):
     text = str(value)
     return text if len(text) <= 120 else text[:117] + '…'
+
+
+def finding_identity(group, key, sources):
+    payload = json.dumps([group, key, sorted(sources)], ensure_ascii=False, separators=(',', ':'))
+    return sha256(payload.encode('utf8')).hexdigest()
 
 
 def shared_storyline_findings(timeline):
@@ -30,8 +36,9 @@ def shared_storyline_findings(timeline):
                 if field not in ('出场', '生日', '年龄', '生死', '所在地', '最短路程小时'):
                     latest.setdefault(('人物资料/' + field, name), {})[line] = (chapter, value)
         for key, change in facts.get('收支', {}).items():
-            balance, _ = accounts.setdefault((key, line), [0, chapter])
-            accounts[key, line] = [balance + change, chapter]
+            balance, _, transactions = accounts.setdefault((key, line), [0, chapter, []])
+            transactions.append((chapter, change))
+            accounts[key, line] = [balance + change, chapter, transactions]
 
     findings = []
     for (group, key), entries in latest.items():
@@ -39,21 +46,47 @@ def shared_storyline_findings(timeline):
             continue
         detail = '；'.join(f'「{short_label(line)}」第{chapter}章为「{short_label(value)}」'
                              for line, (chapter, value) in entries.items())
-        findings.append(dict(chapter=max(chapter for chapter, _ in entries.values()), kind='故事线',
+        sources = [(line, chapter, value) for line, (chapter, value) in entries.items()]
+        findings.append(dict(id=finding_identity(group, key, sources), review=None,
+                             chapter=max(chapter for chapter, _ in entries.values()), kind='故事线',
                              conflict=False, message=f'{group}「{short_label(key)}」跨线记录不同，{detail}。'
                              '这类事实目前全书共用，请核对是否应使用不同标记。'))
     resources = {}
-    for (key, line), (balance, chapter) in accounts.items():
-        resources.setdefault(key, []).append((line, balance, chapter))
+    for (key, line), (balance, chapter, transactions) in accounts.items():
+        resources.setdefault(key, []).append((line, balance, chapter, transactions))
     for key, entries in resources.items():
         if len(entries) < 2:
             continue
         detail = '、'.join(f'「{short_label(line)}」累计变动 {balance}（第{chapter}章有记录）'
-                            for line, balance, chapter in entries)
-        findings.append(dict(chapter=max(chapter for _, _, chapter in entries), kind='故事线',
+                            for line, balance, chapter, _ in entries)
+        sources = [(line, chapter, balance, transactions)
+                   for line, balance, chapter, transactions in entries]
+        findings.append(dict(id=finding_identity('收支', key, sources), review=None,
+                             chapter=max(chapter for _, _, chapter, _ in entries), kind='故事线',
                              conflict=False, message=f'收支「{short_label(key)}」在多条故事线都有记录，{detail}。'
                              '余额目前全书合并累计，请核对是否应按故事线分别登记。'))
     return findings
+
+
+def review_storyline_finding(root, finding_id, decision):
+    if not isinstance(finding_id, str) or len(finding_id) != 64 or any(
+            char not in '0123456789abcdef' for char in finding_id):
+        raise ValueError('请重新载入跨线审查结果')
+    if decision not in ('shared', 'split', 'pending'):
+        raise ValueError('请选择确认共用、需要分线或待核对')
+    with memory.database(root) as db:
+        # 数据库连接已持有保留锁，校验与写入之间不会插入章节修改。
+        current = shared_storyline_findings(memory.overview(db)['timeline'])
+        if not any(item['id'] == finding_id for item in current):
+            raise ValueError('跨线记录已变化，请重新审查后再标记')
+        if decision == 'pending':
+            db.execute('DELETE FROM storyline_reviews WHERE finding_id=?', (finding_id,))
+        else:
+            db.execute('''INSERT INTO storyline_reviews(finding_id,decision) VALUES(?,?)
+                          ON CONFLICT(finding_id) DO UPDATE SET
+                          decision=excluded.decision, updated=CURRENT_TIMESTAMP''',
+                       (finding_id, decision))
+    return dict(id=finding_id, review=None if decision == 'pending' else decision)
 
 
 def preview(root, n, facts):
@@ -100,6 +133,16 @@ def audit(root):
             source = last_mention[key]
             findings.append(dict(chapter=source, kind='伏笔', conflict=False, message=f'{key} 尚未回收，未设期限'))
     rows = report['timeline']
+    findings = sorted(findings, key=lambda r: r['chapter'])
+    cross_line = [item for item in findings if item['kind'] == '故事线' and 'id' in item]
+    identities = {item['id'] for item in cross_line}
+    with memory.database(root) as db:
+        saved = dict(db.execute('SELECT finding_id,decision FROM storyline_reviews'))
+        stale = set(saved) - identities
+        db.executemany('DELETE FROM storyline_reviews WHERE finding_id=?',
+                       ((finding_id,) for finding_id in stale))
+    for item in cross_line:
+        item['review'] = saved.get(item['id'])
     return dict(chapters=len(rows), dated=checked, recorded=sum(len(row) > 1 for row in rows),
                 storylines=len({row.get('故事线', '主线').strip() or '主线' for row in rows}),
-                findings=sorted(findings, key=lambda r: r['chapter']))
+                findings=findings)

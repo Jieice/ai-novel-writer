@@ -248,6 +248,8 @@ def dispatch(root, data, models=None):
         return continuity.preview(root, n, data['facts'])
     if op == 'audit':
         return continuity.audit(root)
+    if op == 'audit_review':
+        return continuity.review_storyline_finding(root, data.get('reviewId'), data.get('decision'))
     if op == 'voice_samples':
         return dict(rows=voice_stats.samples(root, n, data['name']))
     if op == 'import_terms':

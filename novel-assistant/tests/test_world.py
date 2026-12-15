@@ -105,6 +105,52 @@ class WorldTest(unittest.TestCase):
         self.assertTrue(any('银钱' in item['message'] and '累计' in item['message'] for item in cross_line))
         self.assertTrue(all(not item['conflict'] for item in cross_line))
 
+    def test_storyline_audit_decision_follows_backup_and_resets_when_source_changes(self):
+        self.save(1, {'故事线': '东线', '规则': {'城门': '半开'}})
+        self.save(2, {'故事线': '西线', '规则': {'城门': '关闭'}})
+        finding = next(item for item in self.call('audit')['findings'] if item['kind'] == '故事线')
+        self.assertIsNone(finding['review'])
+        self.call('audit_review', reviewId=finding['id'], decision='shared')
+        self.assertEqual(next(item for item in self.call('audit')['findings']
+                              if item['id'] == finding['id'])['review'], 'shared')
+        self.call('audit_review', reviewId=finding['id'], decision='pending')
+        self.assertIsNone(next(item for item in self.call('audit')['findings']
+                               if item['id'] == finding['id'])['review'])
+        self.call('audit_review', reviewId=finding['id'], decision='shared')
+
+        backup = Path(archives.backup(self.root))
+        clone = self.root.parent / '恢复审查标记'
+        archives.recover(backup, clone)
+        restored = continuity.audit(clone)['findings']
+        self.assertEqual(next(item for item in restored if item['id'] == finding['id'])['review'], 'shared')
+        dispatch(clone, dict(op='audit_review', n=1, reviewId=finding['id'], decision='split'))
+        self.assertEqual(next(item for item in continuity.audit(clone)['findings']
+                              if item['id'] == finding['id'])['review'], 'split')
+
+        self.save(3, {'故事线': '东线', '规则': {'城门': '洞开'}})
+        changed = next(item for item in self.call('audit')['findings'] if item['kind'] == '故事线')
+        self.assertNotEqual(changed['id'], finding['id'])
+        self.assertIsNone(changed['review'])
+        with self.assertRaises(ValueError):
+            self.call('audit_review', reviewId=finding['id'], decision='shared')
+
+    def test_storyline_audit_decisions_are_scoped_to_each_book(self):
+        self.save(1, {'故事线': '东线', '关系': {'阿禾/阿宁': '信任'}})
+        self.save(2, {'故事线': '西线', '关系': {'阿禾/阿宁': '敌对'}})
+        first = next(item for item in self.call('audit')['findings'] if item['kind'] == '故事线')
+        self.call('audit_review', reviewId=first['id'], decision='shared')
+
+        other = self.root.parent / '另一本书'
+        init(other, '通用', '第三人称')
+        memory.save(other, 1, {'故事线': '东线', '关系': {'阿禾/阿宁': '信任'}},
+                    body='东线。', revision=0)
+        memory.save(other, 2, {'故事线': '西线', '关系': {'阿禾/阿宁': '敌对'}},
+                    body='西线。', revision=0)
+        second = next(item for item in dispatch(other, dict(op='audit', n=1))['findings']
+                      if item['kind'] == '故事线')
+        self.assertEqual(second['id'], first['id'])
+        self.assertIsNone(second['review'])
+
     def test_audit_does_not_flag_matching_facts_on_other_storylines(self):
         self.save(1, {'故事线': '东线', '规则': {'城门': '开放'},
                       '状态': {'阿禾/目标': '寻找钥匙', '阿禾/能力/读心': '已掌握'},
