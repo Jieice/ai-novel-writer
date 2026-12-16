@@ -48,6 +48,29 @@ def ambiguous(groups, group, key, value):
 
 TRACKED = ('物品', '势力', '地点')
 PROFILE_ENTITIES = {'所在地': '地点', '标志性道具': '物品'}
+CLUE_STAGES = ('埋入', '暗示', '强化', '揭晓', '已回收', '已废弃')
+CLUE_CLOSED = frozenset(('已回收', '已废弃'))
+CLUE_STAGE_ORDER = {stage: index for index, stage in enumerate(CLUE_STAGES)}
+
+
+def clue_stage(value):
+    if not isinstance(value, str):
+        return ''
+    text = value.strip()
+    if text in CLUE_STAGE_ORDER:
+        return text
+    if text == '回收':
+        return '已回收'
+    if text == '废弃':
+        return '已废弃'
+    for stage in CLUE_STAGES:
+        if text.startswith(stage) and (len(text) == len(stage) or text[len(stage)] in ('：', ':', '·', ' ', '（', '(')):
+            return stage
+    return text
+
+
+def clue_closed(value):
+    return clue_stage(value) in CLUE_CLOSED
 
 
 def entity(group, key):
@@ -222,7 +245,8 @@ def review(n, facts, state, origins, sources, groups, warn):
         elif '/'.join(reversed(parts)) in state['关系'] or '/'.join(reversed(parts)) in facts['关系']:
             warn(n, '关系', f'「{pair}」与已有记录顺序相反，若为同一条关系请沿用原顺序。')
     for key, status in facts.get('伏笔', {}).items():
-        if status != '已回收' and state['伏笔'].get(key) == '已回收':
-            warn(n, '伏笔', f'「{key}」此前已回收，请核对是否为新线索，旧期限已清除。')
+        previous = state['伏笔'].get(key)
+        if not clue_closed(status) and clue_closed(previous):
+            warn(n, '伏笔', f'「{key}」此前{clue_stage(previous)}，请核对是否为新线索，旧期限已清除。')
             state['期限'].pop(key, None)
             sources.pop(('期限', key), None)

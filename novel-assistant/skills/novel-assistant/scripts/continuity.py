@@ -175,7 +175,7 @@ def audit(root):
                 findings.append(dict(chapter=n, kind='年代', conflict=False, message='本章仅列出前 50 处'))
     last_mention = {key: r['chapter'] for r in report['timeline'] for key in r.get('伏笔', {})}
     for key, status in report['state']['伏笔'].items():
-        if status != '已回收' and key not in report['state']['期限']:
+        if not identity.clue_closed(status) and key not in report['state']['期限']:
             source = last_mention[key]
             findings.append(dict(chapter=source, kind='伏笔', conflict=False, message=f'{key} 尚未回收，未设期限'))
     rows = report['timeline']

@@ -202,3 +202,24 @@ class ArcTest(unittest.TestCase):
             self.assertLessEqual(len(compress.recall.encoded(material)), 350)
         with patch.object(compress, 'MAX_MATERIAL', 10), self.assertRaises(ValueError):
             packet('本卷')
+
+    def test_cause_graph_depths_and_bidirectional_trace(self):
+        import story_arcs
+        self.save(1, {'摘要': '得船票', '状态': {'船票': '在手'}})
+        self.save(2, {'摘要': '登船', '前提': {'船票': '在手'}, '状态': {'登船': '成功'}})
+        self.save(3, {'摘要': '遇风浪', '前提': {'登船': '成功'}})
+        rev1 = self.call('load', 1)['revision']
+        rev3 = self.call('load', 3)['revision']
+        self.call('cause_save', start=1, end=3, note='假船票引出风波', before=None, versions=[rev1, rev3])
+        ledger = self.call('ledger')
+        graph = ledger['cause_graph']
+        depths = {node['n']: node['depth'] for node in graph['nodes']}
+        self.assertEqual(depths, {1: 0, 2: 1, 3: 2})
+        self.assertEqual(len(graph['edges']), 3)
+        mid = story_arcs.trace_causes(ledger['causes'], 2)
+        self.assertEqual(mid['upstream'], [1])
+        self.assertEqual(mid['downstream'], [3])
+        end = story_arcs.trace_causes(ledger['causes'], 3)
+        self.assertEqual(end['upstream'], [1, 2])
+        self.assertEqual(end['downstream'], [])
+

@@ -177,13 +177,17 @@
         }
       }
     } else {
-      put('quality-help','按当前记录统计。点击查看首次登记和最近一次变化，期限取最新有效值。')
+      put('quality-help','按当前记录统计伏笔全生命周期。点击查看首次登记和最近一次变化，已回收和已废弃均视为完结。')
       for (const clue of clues) {
-        const overdue = clue.status !== '已回收' && clue.due <= pacing.at(-1).n
-        const label = clue.name + ' · ' + clue.status + (clue.due ? ' · 预计第' + clue.due + '章' : '') + (overdue ? ' · 已到期' : '')
-        if (!matches(label)) continue
+        const closed = clue.closed || clue.status === '已回收' || clue.status === '已废弃'
+        const overdue = !closed && clue.due && clue.due <= pacing.at(-1).n
+        const trail = (clue.steps || []).map(s => s.stage + '(第' + s.n + '章)').join(' → ')
+        const label = clue.name + ' · ' + clue.status + (clue.due && !closed ? ' · 预计第' + clue.due + '章' : '') + (overdue ? ' · 已到期' : '')
+        if (!matches(label + ' ' + trail)) continue
         const row = node('div','')
-        row.append(node('strong',label),link(clue.first,'首次 · 第' + clue.first + '章'))
+        row.append(node('strong',label))
+        if (trail) row.append(node('span',trail))
+        row.append(link(clue.first,'首次 · 第' + clue.first + '章'))
         if (clue.last && clue.last !== clue.first) row.append(link(clue.last,'最近 · 第' + clue.last + '章'))
         list.append(row)
       }
@@ -197,7 +201,8 @@
   el('open-quality').onclick = () => run(async () => {
     analysis = await api('quality')
     const {pacing,people,clues} = analysis
-    metrics('quality-numbers',[['已保存章节',pacing.length],['人物档案',Object.keys(people).length],['伏笔已回收',clues.filter(c => c.status === '已回收').length + ' / ' + clues.length]])
+    const closedCount = clues.filter(c => c.closed || c.status === '已回收' || c.status === '已废弃').length
+    metrics('quality-numbers',[['已保存章节',pacing.length],['人物档案',Object.keys(people).length],['伏笔已完结',closedCount + ' / ' + clues.length]])
     el('quality-query').value = ''
     render(0)
     quality.showModal()

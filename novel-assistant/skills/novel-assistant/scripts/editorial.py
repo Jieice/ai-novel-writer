@@ -84,7 +84,7 @@ def extract(root, n, models):
               '状态、前提、关系、伏笔、认知、知情前提为字符串到字符串的映射。'
               '前提是章前必需状态，知情前提是章前必需认知。认知键用人物/秘密，关系键用甲/乙。'
               '收支是资源到整数增量的映射，期限是伏笔到预计回收章号的映射。'
-              '回收的伏笔值写已回收。物品、势力、地点、伏笔和期限沿用完整括号标记。不能确定的字段省略。')
+              '伏笔按生命周期阶段填埋入、暗示、强化、揭晓、已回收或已废弃。物品、势力、地点、伏笔和期限沿用完整括号标记。不能确定的字段省略。')
     with m.database(root) as db:
         revision = m.latest_revision(db, n)
         old = db.execute('SELECT facts FROM current WHERE n=?', (n,)).fetchone()

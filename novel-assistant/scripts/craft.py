@@ -267,9 +267,10 @@ def pacing(rows):
 def clue_suggestions(rows, body):
     n = rows[-1]['chapter']
     active, due, sources = {}, {}, {}
+    next_stage = {'埋入': '暗示或强化', '暗示': '强化或揭晓', '强化': '揭晓或已回收', '揭晓': '已回收'}
     for row in rows:
         for key, status in row.get('伏笔', {}).items():
-            if status.strip() == '已回收':
+            if identity.clue_closed(status):
                 active.pop(key, None)
                 due.pop(key, None)
                 sources.pop(key, None)
@@ -277,7 +278,7 @@ def clue_suggestions(rows, body):
                 active[key] = status
                 sources[key] = row['chapter']
         for key, chapter in row.get('期限', {}).items():
-            if row.get('伏笔', {}).get(key, '').strip() != '已回收':
+            if not identity.clue_closed(row.get('伏笔', {}).get(key, '')):
                 due[key] = chapter
                 sources.setdefault(key, row['chapter'])
     for key in sorted(sources, key=lambda k: (due.get(k, float('inf')), k)):
@@ -293,8 +294,10 @@ def clue_suggestions(rows, body):
         if start >= 0:
             reasons.append('草稿提及')
             row['span'] = [start, start + len(title)]
+        stage = identity.clue_stage(active.get(key, ''))
+        step = f'下一步可推进至{next_stage[stage]}。' if stage in next_stage else ''
         suggestion = '可在此处呼应前文，核对是否已给读者足够线索。' if start >= 0 else '核对本章是否需要揭晓，或调整期限。'
-        yield dict(row, kind=' · '.join(reasons), note=active.get(key, '仅登记期限') + '。' + suggestion)
+        yield dict(row, kind=' · '.join(reasons), note=active.get(key, '仅登记期限') + '。' + step + suggestion)
 
 
 def speakers(timeline):

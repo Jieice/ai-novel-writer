@@ -244,7 +244,7 @@ def replay(rows, *, writing=None, storyline=None, volumes=()):
     state['别名'], perspectives = identity.perspectives(timeline, warn, storyline=active)
     reminders = []
     for key, due in sorted(state['期限'].items(), key=lambda item: item[1]):
-        if state['伏笔'].get(key) == '已回收':
+        if identity.clue_closed(state['伏笔'].get(key)):
             continue
         if writing is not None and due <= writing:
             reminders.append(dict(key=key, due=due, chapter=sources['期限', key],

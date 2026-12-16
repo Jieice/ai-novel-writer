@@ -136,6 +136,69 @@ def dependencies(timeline, versions, links):
             yield dict(start=a, end=b, note=item['note'], manual=item, kind='待复核' if stale else '作者登记')
 
 
+def cause_graph(timeline, edges):
+    """构建剧情因果有向无环图节点与层级，用于缩放、点击和上下游追踪。"""
+    if not edges:
+        return dict(nodes=[], edges=[])
+    meta = {row['chapter']: row for row in timeline}
+    in_deg, out_deg = defaultdict(int), defaultdict(int)
+    children = defaultdict(list)
+    chapters = set()
+    indexed = []
+    for index, edge in enumerate(edges):
+        a, b = edge['start'], edge['end']
+        chapters.add(a)
+        chapters.add(b)
+        out_deg[a] += 1
+        in_deg[b] += 1
+        children[a].append(b)
+        indexed.append(dict(id=index, start=a, end=b, kind=edge['kind'], note=edge['note'],
+                            stale=edge['kind'] == '待复核'))
+    # 所有边均满足 start < end，按章号升序遍历即可在线性时间内算出最长路径深度。
+    ordered = sorted(chapters)
+    depth = {n: 0 for n in ordered}
+    for n in ordered:
+        base = depth[n] + 1
+        for child in children[n]:
+            if base > depth[child]:
+                depth[child] = base
+    nodes = []
+    for n in ordered:
+        row = meta.get(n, {})
+        nodes.append(dict(n=n, line=row.get('故事线', '主线').strip() or '主线',
+                          mode=row.get('叙事', '顺叙'), summary=row.get('摘要', '').strip()[:80],
+                          in_degree=in_deg[n], out_degree=out_deg[n], depth=depth[n]))
+    return dict(nodes=nodes, edges=indexed)
+
+
+def trace_causes(edges, chapter):
+    """从指定章节出发追踪全部上游起因与下游结果。"""
+    parents, children = defaultdict(list), defaultdict(list)
+    for index, edge in enumerate(edges):
+        a, b = edge['start'], edge['end']
+        children[a].append((b, index))
+        parents[b].append((a, index))
+    up_nodes, down_nodes, edge_ids = set(), set(), set()
+    queue = deque([chapter])
+    while queue:
+        cur = queue.popleft()
+        for prev, idx in parents[cur]:
+            edge_ids.add(idx)
+            if prev not in up_nodes:
+                up_nodes.add(prev)
+                queue.append(prev)
+    queue = deque([chapter])
+    while queue:
+        cur = queue.popleft()
+        for nxt, idx in children[cur]:
+            edge_ids.add(idx)
+            if nxt not in down_nodes:
+                down_nodes.add(nxt)
+                queue.append(nxt)
+    return dict(chapter=chapter, upstream=sorted(up_nodes), downstream=sorted(down_nodes),
+                edges=sorted(edge_ids))
+
+
 def downstream(edges, chapter, changed, passages):
     children = defaultdict(list)
     for edge in edges:
@@ -243,7 +306,7 @@ def digest(timeline, rows, volumes, dates=()):
         if mode == '回忆':
             continue
         for name, value in facts.get('伏笔', {}).items():
-            if value == '已回收':
+            if identity.clue_closed(value):
                 open_clues[line].pop(name, None)
             else:
                 open_clues[line][name] = n

@@ -126,14 +126,20 @@ def catalog(root):
                     flag('物品', f'「{name}」从{previous}变为{value}持有，请核对找回或修复经过。', index)
                 item['current'] = value
             if group in ('伏笔', '期限'):
-                clue = clues.setdefault(key, dict(name=key, history=[], first=None))
+                clue = clues.setdefault(key, dict(name=key, history=[], first=None, last=None, stage='', stages=[]))
                 clue['history'].append(index)
                 if group == '伏笔':
-                    if not clue['first'] and value == '已回收':
-                        flag('遗漏', f'「{key}」回收前没有埋入记录。', index)
-                    if not clue['first'] or (clue.get('value') == '已回收' and value != '已回收'):
+                    stage = identity.clue_stage(value)
+                    closed = stage in identity.CLUE_CLOSED
+                    if not clue['first'] and closed:
+                        label = '废弃' if stage == '已废弃' else '回收'
+                        flag('遗漏', f'「{key}」{label}前没有埋入记录。', index)
+                    if not clue['first'] or (identity.clue_closed(clue.get('value')) and not closed):
                         clue['first'] = n
                     clue['value'] = value
+                    clue['stage'] = stage
+                    clue['last'] = n
+                    clue['stages'].append(dict(n=n, stage=stage, value=value, record=index))
     for clue in clues.values():
         name = clue['name']
         due = state['期限'].get(name)
@@ -142,19 +148,26 @@ def catalog(root):
         n = records[index]['n']
         if not clue['first']:
             clue['status'] = '缺少埋入'
+            clue['stage'] = '缺少埋入'
             flag('失效关联', f'「{name}」只有期限，没有伏笔记录。', index)
-        elif clue['value'] == '已回收':
+        elif clue['stage'] == '已回收':
             clue['status'] = '已回收'
+            clue['due'] = None
+        elif clue['stage'] == '已废弃':
+            clue['status'] = '已废弃'
             clue['due'] = None
         elif not due:
             clue['status'] = '未设期限'
             flag('遗漏', f'「{name}」尚未设置回收期限。', index)
         else:
             clue['status'] = '已逾期' if due < last else '本章到期' if due == last else '待回收'
+        clue['closed'] = clue['status'] in ('已回收', '已废弃')
+        clue['dormant'] = 0 if clue['closed'] or not clue['last'] else max(0, last - clue['last'])
     for finding in report['findings']:
         n = finding['chapter']
         flag('冲突' if finding['conflict'] else finding['kind'], finding['message'])
-    return dict(causes=list(story_arcs.dependencies(timeline, versions, manual)), convergence=convergence,
+    causes = list(story_arcs.dependencies(timeline, versions, manual))
+    return dict(causes=causes, cause_graph=story_arcs.cause_graph(timeline, causes), convergence=convergence,
                 growth=story_arcs.growth(timeline, records), digest=story_arcs.digest(timeline, rows, volumes, report['dates']),
                 versions=versions, records=records, links=links, aliases=state['别名'],
                 items=list(items.values()), clues=list(clues.values()), issues=issues)

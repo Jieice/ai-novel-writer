@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script><script src="/drafts.js" defer></script><script src="/outline.js" defer></script><script src="/relations.js" defer></script><script src="/team.js" defer></script><script src="/notebook.js" defer></script><script src="/insights.js" defer></script><script src="/scenarios.js" defer></script><script src="/organize.js" defer></script><script src="/ledger.js" defer></script><script src="/craft.js" defer></script></head>
+<title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script><script src="/drafts.js" defer></script><script src="/outline.js" defer></script><script src="/relations.js" defer></script><script src="/team.js" defer></script><script src="/eval.js" defer></script><script src="/notebook.js" defer></script><script src="/insights.js" defer></script><script src="/scenarios.js" defer></script><script src="/organize.js" defer></script><script src="/ledger.js" defer></script><script src="/craft.js" defer></script></head>
 <body>
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
 <select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select>
 <button id="drafts">草稿箱</button><button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
 <main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div class="plan-actions"><button id="open-outline">大纲规划</button><button id="open-scenario">剧情推演</button></div><div class="plan-actions"><button id="volumes">整理分卷</button><button id="open-organize">档案整理</button></div><div class="book-actions"><button id="open-materials">素材库</button><button id="open-daily">写作统计</button><button id="open-quality">全书分析</button><button id="open-reviews">审稿历史</button></div><div class="plan-actions"><button id="open-ledger">记忆中心</button><button id="open-checkup">旧书体检</button></div><div id="list"></div></nav>
-<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="focus-mode">专注写作</button><button id="open-team">协作审稿</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-impact">改稿影响</button><button id="open-craft">写作复核</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
+<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="focus-mode">专注写作</button><button id="open-team">协作审稿</button><button id="open-eval">模型评测</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-impact">改稿影响</button><button id="open-craft">写作复核</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
 <div id="focus-bar" hidden><span id="goal-count"></span><button id="open-layout">排版与目标</button></div>
 <section id="era-report" aria-live="polite" hidden></section>
 <textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
@@ -167,6 +167,19 @@
 <div id="team-results"></div><p id="team-usage"></p>
 <div class="world-footer"><div id="team-info" role="status"></div><div class="voice-row">
 <button id="team-save">保存本书分工</button><button id="team-store" hidden>保存本轮意见</button><button id="team-export" hidden>下载意见</button><button id="team-stop" hidden>本次完成后停止</button><button id="team-retry" hidden>继续未完成项</button><button class="primary" id="team-run">开始审稿</button></div></div></dialog>
+<dialog id="eval-panel" class="book-panel" aria-labelledby="eval-title">
+<div class="style-head"><h2 id="eval-title">模型写作评测</h2><span id="eval-chapter"></span><button id="eval-close">关闭</button></div>
+<p>用同一章样章、写前记忆和写作要求横向对比多个模型，从文笔（35%）、逻辑连贯（35%）、人物一致（30%）与耗时费用评分。单价沿用协作审稿设置。</p>
+<div class="book-row"><label>评测模式 <select id="eval-mode"><option>续写</option><option>润色</option></select></label>
+<label class="eval-instruction">统一写作要求 <input id="eval-instruction" placeholder="可选，例如保持克制、推进对话冲突"></label></div>
+<div id="eval-models"></div>
+<p id="eval-scope"></p>
+<details id="eval-material" hidden><summary>核对将发送的统一材料</summary><pre id="eval-preview"></pre></details>
+<div class="book-row"><button id="eval-check">核对发送内容</button><button id="eval-run" class="primary" hidden>开始评测</button><button id="eval-stop" hidden>本次完成后停止</button><button id="eval-retry" hidden>继续未完成项</button><button id="eval-store" hidden>保存评测记录</button><button id="eval-export" hidden>导出评测报告</button><span id="eval-info" role="status"></span></div>
+<div id="eval-table"></div>
+<div id="eval-results"></div>
+<details id="eval-history"><summary>本章历史评测记录</summary><div id="eval-history-list"></div></details>
+</dialog>
 <dialog id="memory-panel" aria-labelledby="memory-title">
 <div class="style-head"><h2 id="memory-title">写前记忆</h2><button id="memory-close">关闭</button></div>
 <p id="memory-scope"></p><strong id="memory-total"></strong><p id="memory-limit"></p>
@@ -192,7 +205,7 @@
 <dialog id="world-panel" aria-labelledby="world-title">
 <div class="style-head"><h2 id="world-title">世界观</h2><span id="world-chapter"></span><button id="world-close">取消</button></div>
 <div id="world-tabs" class="pack-controls"></div>
-<div class="world-grid"><section><h2>本章变化</h2><div id="world-editor"></div><datalist id="plot-lines"></datalist><datalist id="world-names"></datalist><datalist id="clue-states"><option value="埋入"><option value="已回收"></datalist><datalist id="identity-types"><option value="真名"><option value="化名"><option value="前世"><option value="转世"><option value="伪装身份"></datalist><datalist id="awareness"><option value="知道"><option value="不知"><option value="怀疑"></datalist></section>
+<div class="world-grid"><section><h2>本章变化</h2><div id="world-editor"></div><datalist id="plot-lines"></datalist><datalist id="world-names"></datalist><datalist id="clue-states"><option value="埋入"><option value="暗示"><option value="强化"><option value="揭晓"><option value="已回收"><option value="已废弃"></datalist><datalist id="identity-types"><option value="真名"><option value="化名"><option value="前世"><option value="转世"><option value="伪装身份"></datalist><datalist id="awareness"><option value="知道"><option value="不知"><option value="怀疑"></datalist></section>
 <section><h2>截至本章的预览</h2><select id="world-person" aria-label="按人物查看认知" hidden></select><input type="search" id="world-filter" aria-label="筛选设定" placeholder="筛选人物、物品或事件"><div id="world-view"></div></section></div>
 <div class="world-footer"><div id="world-info" role="status"></div><div class="voice-row"><button id="world-trial">全书试算</button><button id="world-preview">更新预览</button><button id="world-apply" class="primary">应用到草稿</button></div></div>
 </dialog>
@@ -201,7 +214,7 @@
 <div class="pack-controls" id="ledger-tabs"></div>
 <div id="ledger-work">
 <div class="pack-controls"><input type="search" id="ledger-search" aria-label="搜索全书记忆" placeholder="搜索人物、物品、内容或章号"><select id="ledger-filter" aria-label="筛选记忆"></select><span id="ledger-count"></span></div>
-<p id="ledger-help"></p><div class="pack-controls" id="arc-tools" hidden></div><div id="ledger-results"></div></div>
+<p id="ledger-help"></p><div class="pack-controls" id="arc-tools" hidden></div><div id="cause-graph" hidden></div><div id="ledger-results"></div></div>
 <div id="ledger-detail" hidden></div><p id="ledger-info" role="status"></p>
 </dialog>
 <dialog id="organize-panel" aria-labelledby="organize-title">

@@ -336,3 +336,40 @@ dialog{background:var(--paper);width:min(920px,94vw);border:none;border-radius:1
 #compress-info{flex:1 1 180px;color:var(--sea)}#trial-results p{background:var(--panel);padding:10px;border-radius:8px}
 #scenario-rules-panel .book-row[hidden]{display:none}#scenario-rules-panel .book-row label{margin-left:0}
 #ledger-detail>label{display:block;margin-top:10px}#ledger-detail>input{width:100%}
+
+#cause-graph{margin:8px 0 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:10px}
+#cause-graph[hidden]{display:none}
+.cause-toolbar{margin:0 0 8px;gap:6px}.cause-toolbar button{padding:4px 9px;font-size:12px}
+.cause-legend{font-size:12px;color:var(--muted);margin-left:auto}
+.cause-viewport{overflow:auto;max-height:42dvh;background:var(--paper);border:1px solid var(--line);border-radius:8px;cursor:grab;touch-action:pan-x pan-y}
+.cause-viewport:active{cursor:grabbing}
+.cause-viewport svg{display:block}
+.cause-edge{fill:none;stroke-width:2.2;cursor:pointer;transition:opacity .15s}
+.cause-edge.auto{stroke:var(--sea)}.cause-edge.manual{stroke:#c99145}.cause-edge.stale{stroke:var(--error);stroke-dasharray:6 4}
+.cause-edge.active,.cause-edge:hover{stroke-width:3.4}.cause-edge.dimmed{opacity:.18}
+.cause-node{cursor:pointer;transition:opacity .15s}
+.cause-node rect{fill:var(--panel);stroke:var(--edge);stroke-width:1.6}
+.cause-node:hover rect{fill:var(--accent);stroke:var(--sea)}
+.cause-node.selected rect{fill:var(--accent);stroke:var(--sea);stroke-width:2.6}
+.cause-node.upstream rect{fill:var(--present-bg);stroke:var(--present);stroke-width:2}
+.cause-node.downstream rect{fill:var(--warn-bg);stroke:#c99145;stroke-width:2}
+.cause-node.dimmed{opacity:.25}
+.cause-node-title{fill:var(--ink);font-size:13px;font-weight:600;text-anchor:middle;dominant-baseline:central}
+.cause-node-sub{fill:var(--muted);font-size:11px;text-anchor:middle;dominant-baseline:central}
+.cause-trace{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--card);border:1px solid var(--edge)}
+.cause-trace p{margin:0 0 6px;color:var(--ink);font-size:13px}
+
+#eval-panel{width:min(940px,96vw)}
+.eval-instruction{flex:1 1 220px}
+.eval-model-row{display:flex;align-items:center;gap:8px;padding:7px 10px;margin:5px 0;background:var(--panel);border-radius:8px;color:var(--ink);cursor:pointer;flex-wrap:wrap}
+.eval-model-row input{accent-color:var(--sea)}
+.eval-model-row span{color:var(--muted);font-size:12px}
+#eval-preview{padding:12px;background:var(--panel);border-radius:8px;font:13px/1.6 system-ui;max-height:28dvh}
+#eval-info{color:var(--sea);flex:1 1 180px}
+.eval-table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px;font-variant-numeric:tabular-nums}
+.eval-table th,.eval-table td{border:1px solid var(--line);padding:6px 8px;text-align:left}
+.eval-table th{background:var(--panel);color:var(--sea)}
+.eval-card,.eval-history-item{padding:12px 14px;margin:8px 0;background:var(--card);border-radius:10px;border:1px solid var(--line)}
+.eval-card[data-error=true] strong{color:var(--error)}
+.eval-card pre{max-height:28dvh;background:var(--paper);padding:10px;border-radius:8px;margin:8px 0;font:15px/1.8 Georgia,"Songti SC",SimSun,serif}
+@media(max-width:600px){#eval-panel{padding:14px}.eval-table{display:block;overflow-x:auto}.cause-legend{margin-left:0;width:100%}}

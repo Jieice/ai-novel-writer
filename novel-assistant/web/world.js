@@ -2,7 +2,7 @@
 const worldPanel = el('world-panel')
 const trackedTypes = {
   物品:['玉佩','家传','阿禾或已毁'], 势力:['青云宗','东洲','封山或换掌门'],
-  地点:['云城','北境','旧名、归属或重建情况'], 伏笔:['神秘来信','码头','埋入或已回收']
+  地点:['云城','北境','旧名、归属或重建情况'], 伏笔:['神秘来信','码头','埋入 / 暗示 / 强化 / 揭晓 / 已回收 / 已废弃']
 }
 const groups = {
   人物档案: ['人物','关系','别名'], 时间线: ['日期','相隔天数','叙事','时间','地点'],
@@ -23,7 +23,7 @@ const guidance = {
   物品:'每件物品用固定标记区分。本章变化填持有人或状态，转手时沿用原标记。数量增减另记在资产。',
   势力:'用地域或源流区分同名势力。本章变化可填掌门、阵营或存续状态。',
   地点:'用地区等固定标记区分同名地点。改名、易主或重建时保留档案名，在本章变化中写明。',
-  伏笔:'同名线索分别标记。回收时沿用原标记，状态填已回收。期限填预计回收章号。'
+  伏笔:'支持完整生命周期：埋入 → 暗示 → 强化 → 揭晓 → 已回收 / 已废弃。同名线索分别标记，期限填预计回收章号。'
 }
 let worldTab, snapshot, changed
 function markWorld() {
@@ -231,6 +231,11 @@ async function readWorld() {
   return facts
 }
 
+function nextClueStage(status) {
+  const order = ['埋入','暗示','强化','揭晓','已回收']
+  const i = order.indexOf((status || '').trim())
+  return i >= 0 && i < order.length - 1 ? order[i + 1] : ''
+}
 function reuseTracked(kind, name, previous) {
   const pane = el('world-editor').querySelector('[data-track="' + kind + '"]')
   const rows = [...pane.querySelectorAll('.world-row')]
@@ -240,7 +245,8 @@ function reuseTracked(kind, name, previous) {
   })
   if (!row) {
     rows.find(entry => [...entry.querySelectorAll('input')].every(input => !input.value))?.remove()
-    row = addTracked(pane,kind,name,kind === '伏笔' ? {} : {规则前提:previous})
+    const preset = kind === '伏笔' ? {伏笔:nextClueStage(previous)} : {规则前提:previous}
+    row = addTracked(pane,kind,name,preset)
     markWorld()
   }
   row.querySelectorAll('input')[2].focus()
@@ -251,7 +257,7 @@ function showTracked(kind, card) {
     for (const [name,values] of trackedEntries(row,kind)) {
       if (!histories.has(name)) histories.set(name,{lines:[]})
       const history = histories.get(name)
-      if (row.chapter < page.number && values.规则) history.previous = values.规则
+      if (row.chapter < page.number && (values.规则 || values.伏笔)) history.previous = values.规则 || values.伏笔
       const changes = [values.规则前提 && '要求 ' + values.规则前提, values.规则, values.伏笔,
         values.期限 && '期限第' + values.期限 + '章'].filter(Boolean)
       history.lines.push('第' + row.chapter + '章 · ' + changes.join(' · '))
@@ -261,7 +267,8 @@ function showTracked(kind, card) {
   for (const [name,{lines,previous}] of histories) {
     const values = current.get(name) || {}
     const status = values.规则 || values.伏笔 || '暂无状态'
-    const due = values.期限 && status !== '已回收' ? ' · 第' + values.期限 + '章到期' : ''
+    const closed = status === '已回收' || status === '已废弃'
+    const due = values.期限 && !closed ? ' · 第' + values.期限 + '章到期' : ''
     const entry = card(name + ' · ' + status + due, lines.reverse())
     if (!entry) continue
     const reuse = node('button','沿用到本章')

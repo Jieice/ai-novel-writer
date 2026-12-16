@@ -5,8 +5,8 @@
     记忆溯源:'选择一条记忆核对来源。选中原句可绑定摘录，摘录仅对应当前章节版本。',
     人物身份:'在世界观中登记身份和别名。关系填写「前世」「转世」「真名」「化名」「伪装身份」时，左边是右边的对应身份。关联不会合并人物认知。',
     物品流转:'按章节显示全书共用的持有人或状态。在世界观的物品页填章前要求与本章变化，红色表示与已登记的章前状态不符。',
-    伏笔管理:'查看全书线索和历次回收。重新埋入会重置期限，当前进度以最后保存的章号为准。',
-    剧情因果:'自动匹配同线已登记的章前要求。可手动补充两章之间的缘由。改动起因章后，到「改稿影响」筛选因果链。',
+    伏笔管理:'追踪全书伏笔生命周期（埋入 → 暗示 → 强化 → 揭晓 → 已回收 / 已废弃）。重新埋入会重置期限，未完结线索会提示距上次呼应的章数。',
+    剧情因果:'关系图可缩放、拖拽、点选章节追踪上下游因果链。自动匹配同线章前要求，也可手动补充两章缘由。',
     多线汇合:'登记不同故事线走到汇合点前的状态和汇合章计划。记录随作品备份，不进入正文或写作记忆。来源章节修改后会提示复核。',
     人物成长:'按完整档案名和故事线追踪变化。回忆单列，穿越后重新起算。未确认身份的记录请到旧书体检核对。',
     分卷提要:'按卷、故事线和阶段整理已保存的摘要与事实。可在世界规则的状态中填写「剧情阶段」。下载包含全书各线，可能透露后文。',
@@ -174,7 +174,219 @@
     put('ledger-help','仅显示第' + n + '章，重新选择记忆溯源可查看全部。')
     draw()
   }
-  const tools = el('arc-tools')
+  const tools = el('arc-tools'), causeGraph = el('cause-graph')
+  let causeZoom = 1, causeFocus = null, causeChainOnly = false, causeEdgeFocus = null
+  const svgNode = (tag, attrs = {}, text = '') => {
+    const item = document.createElementNS('http://www.w3.org/2000/svg', tag)
+    for (const [key, value] of Object.entries(attrs)) item.setAttribute(key, String(value))
+    if (text) item.textContent = text
+    return item
+  }
+  function traceCause(edges, target) {
+    const parents = new Map(), children = new Map()
+    edges.forEach((edge, i) => {
+      if (!children.has(edge.start)) children.set(edge.start, [])
+      if (!parents.has(edge.end)) parents.set(edge.end, [])
+      children.get(edge.start).push([edge.end, i])
+      parents.get(edge.end).push([edge.start, i])
+    })
+    const up = new Set(), down = new Set(), edgeIds = new Set()
+    const walk = (start, map, seen) => {
+      const queue = [start]
+      while (queue.length) {
+        const cur = queue.shift()
+        for (const [nxt, idx] of map.get(cur) || []) {
+          edgeIds.add(idx)
+          if (!seen.has(nxt)) { seen.add(nxt); queue.push(nxt) }
+        }
+      }
+    }
+    walk(target, parents, up)
+    walk(target, children, down)
+    return {up, down, edgeIds}
+  }
+  function renderCauseGraph(matches) {
+    causeGraph.replaceChildren()
+    if (tab !== '剧情因果') { causeGraph.hidden = true; return }
+    const edges = matches.map(x => x.edge).filter(Boolean)
+    causeGraph.hidden = false
+    if (!edges.length) {
+      causeGraph.append(node('p', rows.length ? '当前筛选下没有因果连线。' : '暂无剧情因果。填写世界观的章前前提或点击「登记因果」后显示关系图。'))
+      return
+    }
+    const meta = new Map((book.cause_graph?.nodes || []).map(item => [item.n, item]))
+    const chapters = [...new Set(edges.flatMap(e => [e.start, e.end]))].sort((a,b) => a - b)
+    if (causeFocus !== null && !chapters.includes(causeFocus)) { causeFocus = null; causeChainOnly = false }
+    if (causeEdgeFocus && !edges.includes(causeEdgeFocus)) causeEdgeFocus = null
+    const depth = new Map(chapters.map(n => [n, 0]))
+    const kids = new Map()
+    for (const e of edges) {
+      if (!kids.has(e.start)) kids.set(e.start, [])
+      kids.get(e.start).push(e.end)
+    }
+    for (const n of chapters) {
+      const base = depth.get(n) + 1
+      for (const nxt of kids.get(n) || []) if (base > depth.get(nxt)) depth.set(nxt, base)
+    }
+    const cols = new Map()
+    for (const n of chapters) {
+      const d = depth.get(n)
+      if (!cols.has(d)) cols.set(d, [])
+      cols.get(d).push(n)
+    }
+    const colW = 190, rowH = 74, nodeW = 128, nodeH = 44, padX = 48, padY = 38
+    const maxCol = Math.max(...cols.keys(), 0)
+    const maxRows = Math.max(...[...cols.values()].map(c => c.length), 1)
+    const baseW = Math.max(460, padX * 2 + (maxCol + 1) * colW - (colW - nodeW))
+    const baseH = Math.max(190, padY * 2 + maxRows * rowH)
+    const points = new Map()
+    for (const [d, listInCol] of cols) {
+      const offsetY = (baseH - listInCol.length * rowH) / 2
+      listInCol.forEach((n, idx) => {
+        points.set(n, [padX + d * colW + nodeW / 2, offsetY + idx * rowH + rowH / 2])
+      })
+    }
+    const trace = causeFocus !== null ? traceCause(edges, causeFocus) : null
+    const bar = wrap(
+      button('缩小 −', () => { causeZoom = Math.max(0.5, Number((causeZoom - 0.2).toFixed(2))); draw() }),
+      button(Math.round(causeZoom * 100) + '%', () => { causeZoom = 1; draw() }),
+      button('放大 ＋', () => { causeZoom = Math.min(2.5, Number((causeZoom + 0.2).toFixed(2))); draw() }),
+      button('适应画布', () => {
+        const w = viewport.clientWidth || 680
+        causeZoom = Math.max(0.5, Math.min(1.5, Number(((w - 24) / baseW).toFixed(2))))
+        draw()
+      })
+    )
+    bar.className = 'pack-controls cause-toolbar'
+    const legend = node('span', '青线：前提匹配 · 琥珀：作者登记 · 虚线：待复核 · 点击章节追踪因果链')
+    legend.className = 'cause-legend'
+    bar.append(legend)
+    const viewport = node('div', '')
+    viewport.className = 'cause-viewport'
+    const graph = svgNode('svg', {
+      viewBox: [0, 0, baseW, baseH].join(' '),
+      width: Math.round(baseW * causeZoom),
+      height: Math.round(baseH * causeZoom),
+      role: 'group',
+      'aria-label': '剧情因果关系图，点击章节节点可追踪上下游因果链'
+    })
+    const defs = svgNode('defs')
+    for (const [id, color] of [['cause-arrow-auto', 'var(--sea)'], ['cause-arrow-manual', '#c99145'], ['cause-arrow-stale', 'var(--error)']]) {
+      const marker = svgNode('marker', {id, viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse'})
+      marker.append(svgNode('path', {d: 'M 0 1.5 L 8.5 5 L 0 8.5 z', fill: color}))
+      defs.append(marker)
+    }
+    graph.append(defs)
+    const edgeLayer = svgNode('g', {class: 'cause-edges'})
+    edges.forEach((edge, i) => {
+      const [x1, y1] = points.get(edge.start), [x2, y2] = points.get(edge.end)
+      const sx = x1 + nodeW / 2, tx = x2 - nodeW / 2
+      const bend = Math.max(36, Math.abs(tx - sx) * 0.42)
+      const d = `M ${sx} ${y1} C ${sx + bend} ${y1}, ${tx - bend} ${y2}, ${tx} ${y2}`
+      const kindClass = edge.kind === '待复核' ? 'stale' : edge.kind === '作者登记' ? 'manual' : 'auto'
+      const marker = edge.kind === '待复核' ? 'url(#cause-arrow-stale)' : edge.kind === '作者登记' ? 'url(#cause-arrow-manual)' : 'url(#cause-arrow-auto)'
+      const active = causeEdgeFocus === edge || (trace && trace.edgeIds.has(i))
+      const dimmed = (trace && !trace.edgeIds.has(i)) || (causeEdgeFocus && causeEdgeFocus !== edge)
+      const path = svgNode('path', {
+        d,
+        class: ['cause-edge', kindClass, active ? 'active' : '', dimmed ? 'dimmed' : ''].filter(Boolean).join(' '),
+        'marker-end': marker,
+        tabindex: 0,
+        role: 'button',
+        'aria-label': `第${edge.start}章到第${edge.end}章 · ${edge.kind} · ${edge.note}`
+      })
+      path.append(svgNode('title', {}, `第${edge.start}章 → 第${edge.end}章 · ${edge.kind} · ${edge.note}`))
+      path.onclick = () => {
+        causeEdgeFocus = causeEdgeFocus === edge ? null : edge
+        causeFocus = null
+        causeChainOnly = false
+        draw()
+      }
+      path.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); path.onclick() } }
+      edgeLayer.append(path)
+    })
+    graph.append(edgeLayer)
+    const nodeLayer = svgNode('g', {class: 'cause-nodes'})
+    for (const n of chapters) {
+      const [x, y] = points.get(n)
+      const m = meta.get(n) || {line: '主线', summary: ''}
+      let state = ''
+      if (causeFocus === n) state = 'selected'
+      else if (trace?.up.has(n)) state = 'upstream'
+      else if (trace?.down.has(n)) state = 'downstream'
+      else if (trace) state = 'dimmed'
+      else if (causeEdgeFocus && causeEdgeFocus.start !== n && causeEdgeFocus.end !== n) state = 'dimmed'
+      const g = svgNode('g', {
+        transform: `translate(${x} ${y})`,
+        class: ['cause-node', state].filter(Boolean).join(' '),
+        tabindex: 0,
+        role: 'button',
+        'aria-label': `第${n}章 · ${m.line}${m.summary ? ' · ' + m.summary : ''}`,
+        'aria-pressed': String(causeFocus === n)
+      })
+      g.append(
+        svgNode('title', {}, `第${n}章 · ${m.line}${m.summary ? '\n' + m.summary : ''}`),
+        svgNode('rect', {x: -nodeW / 2, y: -nodeH / 2, width: nodeW, height: nodeH, rx: 10}),
+        svgNode('text', {y: -5, class: 'cause-node-title'}, '第' + n + '章'),
+        svgNode('text', {y: 12, class: 'cause-node-sub'}, m.line.length > 7 ? m.line.slice(0, 6) + '…' : m.line)
+      )
+      g.onclick = () => {
+        causeEdgeFocus = null
+        if (causeFocus === n) { causeFocus = null; causeChainOnly = false }
+        else causeFocus = n
+        draw()
+      }
+      g.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); g.onclick() } }
+      nodeLayer.append(g)
+    }
+    graph.append(nodeLayer)
+    let drag = null
+    viewport.onpointerdown = ev => {
+      if (ev.target.closest('g.cause-node, path.cause-edge')) return
+      drag = {x: ev.clientX, y: ev.clientY, left: viewport.scrollLeft, top: viewport.scrollTop}
+      viewport.setPointerCapture?.(ev.pointerId)
+    }
+    viewport.onpointermove = ev => {
+      if (!drag) return
+      viewport.scrollLeft = drag.left - (ev.clientX - drag.x)
+      viewport.scrollTop = drag.top - (ev.clientY - drag.y)
+    }
+    viewport.onpointerup = viewport.onpointercancel = () => { drag = null }
+    viewport.addEventListener('wheel', ev => {
+      if (!ev.ctrlKey) return
+      ev.preventDefault()
+      causeZoom = Math.max(0.5, Math.min(2.5, Number((causeZoom + (ev.deltaY < 0 ? 0.15 : -0.15)).toFixed(2))))
+      draw()
+    }, {passive: false})
+    viewport.append(graph)
+    causeGraph.append(bar, viewport)
+    if (causeFocus !== null && trace) {
+      const m = meta.get(causeFocus) || {line: '主线', summary: ''}
+      const upList = [...trace.up].sort((a,b) => a - b)
+      const downList = [...trace.down].sort((a,b) => a - b)
+      const summary = node('div', '')
+      summary.className = 'cause-trace'
+      const text = `第${causeFocus}章（${m.line}）` + (m.summary ? ' · ' + m.summary : '') +
+        ` ｜ 上游起因 ${upList.length} 章` + (upList.length ? '（' + upList.map(k => '第' + k + '章').join('、') + '）' : '') +
+        ` ｜ 下游影响 ${downList.length} 章` + (downList.length ? '（' + downList.map(k => '第' + k + '章').join('、') + '）' : '')
+      const actions = wrap(
+        button('打开第' + causeFocus + '章', () => jump(causeFocus)),
+        button(causeChainOnly ? '显示全部列表' : '只看该链列表', () => { causeChainOnly = !causeChainOnly; draw() }),
+        button('清除追踪', () => { causeFocus = null; causeChainOnly = false; draw() })
+      )
+      summary.append(node('p', text), actions)
+      causeGraph.append(summary)
+    } else if (causeEdgeFocus) {
+      const e = causeEdgeFocus
+      const summary = node('div', '')
+      summary.className = 'cause-trace'
+      const actions = wrap(button('打开起因章', () => jump(e.start)), button('打开结果章', () => jump(e.end)))
+      if (e.manual) actions.append(button('核对登记', () => causeForm(e.manual)))
+      actions.append(button('清除选中', () => { causeEdgeFocus = null; draw() }))
+      summary.append(node('p', `第${e.start}章 → 第${e.end}章 · ${e.kind} · ${e.note}`), actions)
+      causeGraph.append(summary)
+    }
+  }
   function causeForm(item) {
     showDetail(item ? '核对因果' : '登记因果')
     function picker(label,value) {
@@ -288,7 +500,14 @@
   }
   function draw() {
     const q = search.value.trim().toLowerCase()
-    const matches = rows.filter(x=>(!chapter || x.n === chapter) && (!filter.value || x.kind === filter.value) && x.text.toLowerCase().includes(q))
+    const baseMatches = rows.filter(x=>(!chapter || x.n === chapter) && (!filter.value || x.kind === filter.value) && x.text.toLowerCase().includes(q))
+    renderCauseGraph(baseMatches)
+    let matches = baseMatches
+    if (tab === '剧情因果' && causeFocus !== null && causeChainOnly) {
+      const edges = baseMatches.map(x => x.edge).filter(Boolean)
+      const {edgeIds} = traceCause(edges, causeFocus)
+      matches = baseMatches.filter((_, idx) => edgeIds.has(idx))
+    }
     put('ledger-count',matches.length + ' 条')
     list.replaceChildren()
     list.scrollTop = 0
@@ -356,6 +575,9 @@
     chapter = null
     search.value = ''
     if (tab !== '同章拆分') back()
+    causeFocus = null
+    causeChainOnly = false
+    causeEdgeFocus = null
     for (const b of el('ledger-tabs').children) b.setAttribute('aria-pressed',b.textContent === name)
     put('ledger-help',help[name])
     tools.replaceChildren()
@@ -407,8 +629,18 @@
         return {title:item.name+' · '+(item.current || '未登记')+' · '+kind,kind,history}
       })
     } else if (name === '伏笔管理') {
-      rows = book.clues.map(c=>({title:c.name+' · '+c.status+(c.first?' · 第'+c.first+'章开始':'')+
-        (c.due?' · 期限第'+c.due+'章':''),kind:c.status,history:c.history.map(i=>({r:record(i),text:label(record(i))}))}))
+      rows = book.clues.map(c=>{
+        const trail = (c.stages || []).map(s => s.stage + '(第' + s.n + '章)').join(' → ')
+        const dormant = !c.closed && c.dormant > 0 ? ' · 已隔 ' + c.dormant + ' 章未呼应' : ''
+        const stageText = c.stage && c.stage !== c.status ? ' · 阶段：' + c.stage : ''
+        return {
+          title:c.name+' · '+c.status+stageText+(c.first?' · 第'+c.first+'章开始':'')+
+            (c.due?' · 期限第'+c.due+'章':'')+dormant,
+          summary:trail ? '轨迹：' + trail : '',
+          kind:c.status,
+          history:c.history.map(i=>({r:record(i),text:label(record(i))}))
+        }
+      })
     } else {
       rows = (name==='人物身份' ? book.links.map(record) : book.records).map(r=>{
         let title = label(r)

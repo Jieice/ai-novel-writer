@@ -27,6 +27,7 @@ import book_metrics
 import memory as m
 import memory_compress
 import model_api as ai
+import model_eval
 import slang
 import lexicon
 import voice_stats
@@ -210,6 +211,8 @@ def dispatch(root, data, models=None):
         return era_audit.manage(root, data)
     if op in book_notebook.ACTIONS:
         return book_notebook.manage(root, data)
+    if op in ('eval_list', 'eval_store', 'eval_delete'):
+        return model_eval.manage(root, data)
     if op == 'daily':
         return book_metrics.daily(root)
     if op == 'quality':
@@ -387,6 +390,7 @@ class Handler(BaseHTTPRequestHandler):
                   '/notebook.js': ('notebook.js', 'text/javascript'),
                   '/insights.js': ('insights.js', 'text/javascript'),
                   '/team.js': ('team.js', 'text/javascript'),
+                  '/eval.js': ('eval.js', 'text/javascript'),
                   '/organize.js': ('organize.js', 'text/javascript'),
                   '/ledger.js': ('ledger.js', 'text/javascript'),
                   '/craft.js': ('craft.js', 'text/javascript'),
@@ -409,6 +413,7 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length), object_pairs_hook=identity.unique)
             if data.get('op') in ('scenario_cast', 'scenario_preview', 'scenario_run',
                                   'memory_compress_preview', 'memory_compress_run',
+                                  'eval_preview', 'eval_run',
                                   'team_save', 'team_preview', 'team_review', 'write', 'outline_generate',
                                    'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
@@ -420,6 +425,11 @@ class Handler(BaseHTTPRequestHandler):
                     if data['op'] in ('memory_compress_preview', 'memory_compress_run'):
                         return self.reply(memory_compress.compress(self.server.root, data, self.server.models,
                                                                    self.server.write_timeout))
+                    if data['op'] == 'eval_preview':
+                        return self.reply(model_eval.preview(self.server.root, data, self.server.models, prepare_write))
+                    if data['op'] == 'eval_run':
+                        return self.reply(model_eval.run_one(self.server.root, data, self.server.models,
+                                                             self.server.write_timeout, prepare_write))
                     if data['op'] == 'team_save':
                         return self.reply(team.save(self.server.root, data, self.server.models))
                     if data['op'] in ('team_preview', 'team_review'):
