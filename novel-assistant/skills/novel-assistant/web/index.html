@@ -19,7 +19,7 @@
 <div class="nav-chapters"><div class="nav-label">章节目录</div><div id="list"></div></div></nav>
 <article>
 <div class="tools"><div class="tools-meta"><strong id="number"></strong><span id="count"></span><span id="stage-hint" class="stage-hint"></span></div>
-<div class="tools-actions"><button id="drafts">草稿箱</button><button id="focus-mode">专注写作</button><button id="flow-prev" class="ghost-nav">← 上一步</button><button id="flow-next" class="primary step-next">下一步 →</button></div></div>
+<div class="tools-actions"><button id="drafts">草稿箱</button><button id="focus-mode">专注写作</button><button id="toggle-aside" type="button" title="收起或展开右侧辅助栏">收起侧栏</button><button id="flow-prev" class="ghost-nav">← 上一步</button><button id="flow-next" class="primary step-next">下一步 →</button></div></div>
 <div id="focus-bar" hidden><span id="goal-count"></span><button id="open-layout">排版与目标</button></div>
 
 <section class="stage-deck" data-for="plan" hidden>
@@ -98,23 +98,45 @@
 </div></section>
 
 <section id="era-report" aria-live="polite" hidden></section>
-<div class="sheet-wrap"><div class="sheet"><textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea></div></div>
-<section id="writer" hidden><h2>AI 续写与润色</h2><div class="writer-controls">
-<label>模型<select id="model" aria-label="模型"></select></label>
+<div class="sheet-wrap">
+<div id="sel-bar" class="sel-bar" hidden role="toolbar" aria-label="选段快捷操作">
+<span id="sel-count" class="sel-count"></span>
+<button id="sel-polish" type="button" class="sel-primary">润色这段</button>
+<button id="sel-humanize" type="button">去 AI 洗这段</button>
+<button id="sel-search" type="button">查前文</button>
+<button id="sel-material" type="button">存素材</button>
+</div>
+<div class="sheet"><textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea></div></div>
+<section id="writer" hidden>
+<div class="writer-bar">
+<select id="model" aria-label="模型" title="选择写作模型"></select>
+<input id="instruction" class="writer-input" aria-label="写作要求" placeholder="输入写作要求（回车直接续写），留空则顺着下文写…">
+<label class="pill-toggle" title="用自然中文网文白话写初稿，减少翻译腔与模板比喻"><input id="natural-style" type="checkbox" checked><span>源头防 AI 味</span></label>
+<button id="generate" class="primary" disabled>生成续写</button>
+<button id="accept" class="accept-btn" disabled hidden>采纳到正文</button>
+<button id="writer-more-btn" type="button" class="ghost-btn" aria-expanded="false" title="展开视角、润色、记忆与双稿对比设置">选项 ▾</button>
+</div>
+<div id="writer-more" class="writer-more" hidden>
+<div class="writer-controls">
 <label>视角<select id="perspective" aria-label="写作视角" title="前文已保存的人物档案"><option value="">作者视角</option></select></label>
 <label>方式<select id="mode" aria-label="生成方式"><option>续写</option><option>润色</option></select></label>
 <label id="polish-options" hidden>润色方向<select id="polish"><option>保持原风格</option><option>减少套话</option><option>调整节奏</option><option>人物对白</option></select></label>
-<label class="instruction">写作要求<input id="instruction" aria-label="写作要求" placeholder="可选，例如保持克制、少用形容词"></label>
 <label>记忆目标<select id="memory-budget"><option value="4000">4 千字符</option><option value="8000" selected>8 千字符</option><option value="16000">1.6 万字符</option><option value="32000">3.2 万字符</option></select></label>
-<button id="memory-preview">查看写前记忆</button><button id="generate" disabled>生成预览</button><button id="duet">双稿对比（2 次请求）</button><button id="accept" disabled>采纳到正文</button></div>
+<button id="memory-preview">查看写前记忆</button><button id="duet">双稿对比</button>
+</div>
 <div id="view-scope" hidden><details id="known"><summary id="known-title"></summary><div id="known-list"></div></details>
 <p>仅附上此人章前已知的事项。本章全文、写作要求和选用的口吻仍会发送。提取记忆单独进行。</p></div>
-<label class="scope"><input id="natural-style" type="checkbox" checked> 源头防 AI 味（网文自然白话 · 禁刻意比喻 · 严守时代背景）</label>
 <label class="scope"><input id="auto-record" type="checkbox"> 本章保存后提取一次记忆，待我确认<span id="auto-target"></span></label>
 <div id="material-attachment" hidden><label>本章参考素材，生成时随写作要求发送<textarea id="material-context" rows="3"></textarea></label><button id="material-clear">移除参考素材</button></div>
-<p id="style-state" hidden></p><p id="destination"></p><p id="write-status" role="status">生成内容只进入预览，采纳后仍需手动保存。</p>
-<textarea id="preview" aria-label="生成内容预览" rows="4" readonly placeholder="生成内容会显示在这里，不会自动修改正文。"></textarea></section>
+<p id="style-state" hidden></p><p id="destination"></p>
+</div>
+<div id="preview-box" class="preview-box" hidden>
+<div class="preview-head"><p id="write-status" role="status">生成内容只进入预览，采纳后仍需手动保存。</p><div class="preview-actions"><button id="preview-clear" type="button" class="ghost-btn">收起</button></div></div>
+<textarea id="preview" aria-label="生成内容预览" rows="5" readonly placeholder="生成内容会显示在这里，不会自动修改正文。"></textarea>
+</div>
+</section>
 <div id="notice" role="alert"></div></article>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <aside><section id="reminders" aria-live="polite" hidden></section>
 <section class="aside-card"><h2>查找前文</h2>
 <form id="search" role="search"><input id="query" type="search" aria-label="关键词" placeholder="搜人名、物件或地点" required><button>查找</button></form>

@@ -48,8 +48,26 @@ async function run(action, writing = false) {
     }
     el('generate').disabled = !page?.models?.length
     el('accept').disabled = !pendingWrite
+    el('accept').hidden = !pendingWrite
     if (el('humanize-apply')) el('humanize-apply').disabled = !el('humanize-result')?.value.trim()
+    syncPreviewBox()
   }
+}
+let toastTimer = null
+function showToast(msg) {
+  const box = el('toast')
+  if (!box || !msg) return
+  box.textContent = msg
+  box.hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { box.hidden = true }, 2400)
+}
+function syncPreviewBox(forceOpen = false) {
+  const box = el('preview-box')
+  if (!box) return
+  const hasContent = !!(el('preview')?.value.trim() || pendingWrite)
+  box.hidden = !(forceOpen || hasContent)
+  el('accept').hidden = !pendingWrite
 }
 function count() {
   const size = (el('body').value.match(/[一-龥]/g) || []).length
@@ -659,6 +677,7 @@ function render(data) {
   pendingWrite = null
   el('preview').value = ''
   el('accept').disabled = true
+  syncPreviewBox()
   put('write-status', viewpoint.selectedIndex < 0 ? '原人物在本章前没有明确档案，请重新选择视角。' : '续写会追加到章末。润色前请先在正文选中文字。')
   put('title', data.title)
   put('number', '第' + data.number + '章')
@@ -754,7 +773,15 @@ el('search').onsubmit = event => {
   searchChapters()
 }
 el('more').onclick = searchChapters
-el('mode').onchange = () => { el('polish-options').hidden = el('mode').value !== '润色' }
+el('mode').onchange = () => {
+  const isPolish = el('mode').value === '润色'
+  el('polish-options').hidden = !isPolish
+  el('generate').textContent = isPolish ? '生成润色' : '生成续写'
+  if (isPolish && el('writer-more')?.hidden) {
+    el('writer-more').hidden = false
+    el('writer-more-btn')?.setAttribute('aria-expanded', 'true')
+  }
+}
 const memoryPanel = el('memory-panel')
 const layerNames = {state:'当前设定',previous:'上章结尾',timeline:'近期章节',hits:'相关前文',reminders:'伏笔提醒',storyline:'故事线',date:'当前日期'}
 function displayMemory(info, request) {
@@ -822,6 +849,7 @@ async function writeChapter(previewOnly, memoryHash, duet=false) {
   el('accept').disabled = true
   el('preview').value = ''
   if (duet) return compareDrafts(request,draft,start,end)
+  syncPreviewBox(true)
   put('write-status', '正在生成预览……')
   const text = await streamDraft(request)
   showDraft({body,start,end,mode,text})
@@ -880,6 +908,7 @@ function showDraft(candidate) {
   el('preview').value = text
   pendingWrite = candidate
   el('accept').disabled = false
+  syncPreviewBox(true)
   if (mode === '润色') {
     markChanges(selection, text)
     el('old').scrollTop = el('current').scrollTop = 0
@@ -968,8 +997,11 @@ el('accept').onclick = () => {
   put('write-status', '预览已采纳，保存版本后才会写入作品。')
   pendingWrite = null
   el('accept').disabled = true
+  el('preview').value = ''
+  syncPreviewBox()
   lastCheckedBody = null
   refreshStageStatus()
+  showToast('已采纳到正文')
 }
 document.oninput = event => {
   if (!event.target.matches('#body,#facts,#summary,#plan-goal')) return
@@ -1008,6 +1040,7 @@ el('save').onclick = () => run(async () => {
   const model = roleModel('记录员')
   const previous = page.revision
   await saveDraftVersion('save', {body:el('body').value, facts})
+  showToast('已保存版本 · v' + page.revision)
   if (previous && previous !== page.revision && page.chapters.at(-1)?.n > page.number) {
     const saved = page
     api('impact',{body:saved.body,facts:saved.facts}).then(report => {
@@ -1261,12 +1294,14 @@ function refreshStageStatus() {
     planEl.textContent = (summary ? '✓ 本章目标已写：' + summary.slice(0, 36) : '提示：在下面写一句本章目标，或点「打开大纲规划」让 AI 帮想剧情')
       + (hasModels ? ' · 当前 AI 模型：' + (modelName || page.models[0]) : ' · 尚未连接 AI 模型（点右上角「模型设置」）')
   }
-  // 2. 写作提示条
+  // 2. 写作提示条（已配置模型时收起冗余提示，把空间留给稿纸）
+  const writeStrip = document.querySelector('.stage-strip[data-for="write"]')
+  if (writeStrip && currentStep === 'write') writeStrip.hidden = hasModels
   if (el('write-setup-model')) el('write-setup-model').hidden = hasModels
   if (el('write-guide')) {
     el('write-guide').textContent = hasModels
-      ? '已就绪模型「' + (modelName || page.models[0]) + '」：在稿纸直接写，或滑到底部让 AI 续写；写完点右上角「自动查错并校对 →」。'
-      : '当前未配置 AI 模型，可直接手写正文，或点右侧「配置 AI 模型」接入本地 A35B / 云端接口。'
+      ? '已就绪模型「' + (modelName || page.models[0]) + '」：在稿纸直接写，或底部输入要求回车续写。'
+      : '当前未配置 AI 模型，可直接手写正文，或点右侧「配置 AI 模型」接入本地或云端接口。'
   }
   // 3. 校对状态
   const polishEl = el('polish-status')
@@ -1447,9 +1482,108 @@ if (el('open-humanize')) {
     el('body').dispatchEvent(new Event('input'))
     el('humanize-panel').close()
     put('status', '已采纳洗稿结果，请点右上角「保存版本」')
+    showToast('已采纳去 AI 味洗稿')
   }
 }
+// 底部写作栏折叠、回车续写、侧栏收放与选段浮动工具条
+if (el('writer-more-btn')) {
+  el('writer-more-btn').onclick = () => {
+    const more = el('writer-more')
+    more.hidden = !more.hidden
+    el('writer-more-btn').setAttribute('aria-expanded', String(!more.hidden))
+    el('writer-more-btn').textContent = more.hidden ? '选项 ▾' : '收起 ▴'
+  }
+}
+if (el('preview-clear')) {
+  el('preview-clear').onclick = () => {
+    pendingWrite = null
+    el('preview').value = ''
+    el('accept').disabled = true
+    syncPreviewBox()
+  }
+}
+if (el('instruction')) {
+  el('instruction').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !el('generate').disabled) {
+      e.preventDefault()
+      el('generate').click()
+    }
+  })
+}
+function applyAsideState(hidden) {
+  const main = document.querySelector('main')
+  if (!main) return
+  main.classList.toggle('aside-hidden', !!hidden)
+  if (el('toggle-aside')) el('toggle-aside').textContent = hidden ? '展开侧栏' : '收起侧栏'
+}
+if (el('toggle-aside')) {
+  el('toggle-aside').onclick = () => {
+    const next = !document.querySelector('main').classList.contains('aside-hidden')
+    applyAsideState(next)
+    try { localStorage.setItem('novel-aside-hidden', next ? '1' : '0') } catch {}
+  }
+}
+// 选中正文浮动操作条
+let selSnap = null
+function hideSelBar() {
+  if (el('sel-bar')) el('sel-bar').hidden = true
+}
+function updateSelBar() {
+  const bar = el('sel-bar'), field = el('body')
+  if (!bar || !field || busy) return hideSelBar()
+  const start = field.selectionStart, end = field.selectionEnd
+  const raw = field.value.slice(start, end)
+  const trimmed = raw.trim()
+  if (end - start < 2 || !trimmed) return hideSelBar()
+  selSnap = {start, end, text: raw, trimmed}
+  const chars = (trimmed.match(/[一-龥]/g) || []).length || trimmed.length
+  put('sel-count', '已选 ' + chars + ' 字')
+  el('sel-polish').disabled = !page?.models?.length
+  el('sel-humanize').disabled = !profiles.length
+  bar.hidden = false
+}
+if (el('body') && el('sel-bar')) {
+  const bodyEl = el('body')
+  bodyEl.addEventListener('mouseup', () => setTimeout(updateSelBar, 0))
+  bodyEl.addEventListener('keyup', () => setTimeout(updateSelBar, 0))
+  bodyEl.addEventListener('input', hideSelBar)
+  el('sel-bar').addEventListener('mousedown', e => e.preventDefault())
+  el('sel-polish').onclick = () => {
+    if (!selSnap || !page?.models?.length) return
+    hideSelBar()
+    el('body').focus()
+    el('body').setSelectionRange(selSnap.start, selSnap.end)
+    el('mode').value = '润色'
+    el('mode').onchange()
+    el('generate').click()
+  }
+  el('sel-humanize').onclick = () => {
+    if (!selSnap) return
+    hideSelBar()
+    el('body').focus()
+    el('body').setSelectionRange(selSnap.start, selSnap.end)
+    el('open-humanize')?.click()
+  }
+  el('sel-search').onclick = () => {
+    if (!selSnap) return
+    hideSelBar()
+    applyAsideState(false)
+    el('query').value = selSnap.trimmed.slice(0, 24)
+    el('search').requestSubmit()
+  }
+  el('sel-material').onclick = () => {
+    if (!selSnap) return
+    hideSelBar()
+    el('body').focus()
+    el('body').setSelectionRange(selSnap.start, selSnap.end)
+    el('open-materials')?.click()
+  }
+  document.addEventListener('mousedown', e => {
+    if (!el('sel-bar').hidden && !e.target.closest('#sel-bar') && e.target !== bodyEl) hideSelBar()
+  })
+}
 window.addEventListener('DOMContentLoaded', () => {
+  try { applyAsideState(localStorage.getItem('novel-aside-hidden') === '1') } catch {}
   setStage('write')
   openChapter(0)
 })
