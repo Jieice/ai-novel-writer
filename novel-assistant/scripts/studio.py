@@ -41,6 +41,7 @@ import prose_wash as humanize
 import local_runner
 import shelf
 import story_bible
+import story_presets
 from novel import GENRES, init as init_novel
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
@@ -158,6 +159,9 @@ def prepare_write(root, data, models):
         packet['要求'] = (style + '\n' + instruction).strip()
     if data.get('naturalStyle') is True and mode in ('续写', '重写'):
         packet['要求'] = (humanize.NATURAL_PROSE_RULE + '\n' + packet['要求']).strip()
+    preset_prompt = story_presets.active_prompt(root)
+    if preset_prompt and mode in ('续写', '重写'):
+        packet['要求'] = (f'【本书写作风格】{preset_prompt}\n' + packet['要求']).strip()
     if mode in ('续写', '重写'):
         target_words = data.get('targetWords')
         if type(target_words) is int and 300 <= target_words <= 6000:
@@ -229,6 +233,49 @@ def load(root, n):
     return dict(year=year, title=root.name, volumes=volumes, chapters=chapters, number=n, history=m.history(root, n),
                 revision=row['id'] if row else 0, body=row['body'] if row else '',
                 facts=json.loads(row['facts']) if row else {}, **report)
+
+
+def _build_chat_packet(root, data):
+    n = data.get('n', 1)
+    if type(n) is not int or n < 1:
+        n = 1
+    messages = data.get('messages')
+    if not isinstance(messages, list) or not messages:
+        raise ValueError('对话内容不能为空')
+    body = str(data.get('body') or '')
+    storyline = str(data.get('storyline') or '主线').strip() or '主线'
+    outline_path = root / '项目文件/小说大纲.md'
+    outline_text = outline_path.read_text(encoding='utf-8-sig')[:2000] if outline_path.is_file() else ''
+    bible_ctx = story_bible.prompt_summary(root)
+    try:
+        mem_ctx = m.context(root, n, storyline=storyline, focus=('', body[-400:], ''), budget=3000)
+    except Exception:
+        mem_ctx = {}
+    context_blob = {
+        '书名': root.name,
+        '当前章号': n,
+        '本书设定集': bible_ctx or {},
+        '大纲摘录': outline_text,
+        '前文连载记忆': mem_ctx,
+        '当前章正文摘录': body[-1600:],
+    }
+    system_prompt = (
+        '你是作者的专属中文小说策划与剧情责编。你已经掌握了本书的大纲、设定集、前文人物关系、伏笔和当前章节内容。'
+        '请用简洁、接地气、有画面感的方式帮作者碰撞脑洞、拆解冲突、设计反转、回收伏笔或润色桥段。'
+        '严禁剧透还没发生的设定，不要说空洞套话，优先给出可直接落笔的具体方案。\n\n'
+        '【全书背景资料】\n' + json.dumps(context_blob, ensure_ascii=False)
+    )
+    cleaned_history = []
+    for item in messages[-12:]:
+        if not isinstance(item, dict):
+            continue
+        role = 'assistant' if item.get('role') == 'assistant' else 'user'
+        content = str(item.get('content') or '').strip()
+        if content:
+            cleaned_history.append(dict(role=role, content=content[:3000]))
+    if not cleaned_history:
+        raise ValueError('请先输入想聊的内容')
+    return dict(模式='灵感对话', 指令=system_prompt, 历史=cleaned_history)
 
 
 def _delete_chapter(root, n, models):
@@ -312,8 +359,12 @@ def _read_all_chapters(root):
 def dispatch(root, data, models=None):
     op = data['op']
     n = data.get('n', 0)
-    if type(n) is not int or not (0 <= n <= 2**63-1) or (not n and op not in ('load', 'import_txt', 'read_all', 'bible_load', 'bible_save')):
+    if type(n) is not int or not (0 <= n <= 2**63-1) or (not n and op not in ('load', 'import_txt', 'read_all', 'bible_load', 'bible_save', 'styles_load', 'styles_save')):
         raise ValueError('章号无效')
+    if op == 'styles_load':
+        return story_presets.read_styles(root)
+    if op == 'styles_save':
+        return story_presets.save_styles(root, data)
     if op == 'bible_load':
         return story_bible.load(root)
     if op == 'bible_save':
@@ -725,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
                                   'memory_compress_preview', 'memory_compress_run',
                                   'eval_preview', 'eval_run',
                                   'team_save', 'team_preview', 'team_review', 'write', 'humanize', 'outline_generate',
-                                   'suggest', 'bible_generate', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
+                                   'suggest', 'bible_generate', 'chat', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
                     return self.reply(dict(error='已有模型任务正在运行'), status=409)
                 try:
@@ -770,6 +821,17 @@ class Handler(BaseHTTPRequestHandler):
                             if isinstance(target_m, ai.Profile):
                                 local_runner.ensure_for_url(target_m.url)
                         return self.reply(outline.generate(data, self.server.models, self.server.write_timeout))
+                    if data['op'] == 'chat':
+                        target_m = self.server.models.get(data.get('model'))
+                        if not isinstance(target_m, ai.Profile):
+                            raise ValueError('请先选择已配置的对话模型')
+                        if data.get('profileRevision') != target_m.revision:
+                            raise ValueError('模型配置已变化，请重新打开模型设置')
+                        if data.get('autoSwap') is True:
+                            local_runner.ensure_for_url(target_m.url)
+                        packet = _build_chat_packet(self.server.root, data)
+                        self.stream_profile_write(target_m, packet)
+                        return
                     if data['op'] == 'bible_generate':
                         if data.get('autoSwap') is True:
                             target_m = self.server.models.get(data.get('model'))

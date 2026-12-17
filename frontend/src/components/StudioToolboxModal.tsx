@@ -49,6 +49,7 @@ interface StudioToolboxModalProps {
   onInsertBody: (snippet: string) => void
   onLoadDraftBody: (nextBody: string, nextFacts: Record<string, unknown>) => void
   onReloadChapter: (n: number) => void
+  onRewriteWithFeedback: (feedback: string) => void
   onToast: (msg: string, isError?: boolean) => void
 }
 
@@ -85,6 +86,7 @@ export function StudioToolboxModal({
   onInsertBody,
   onLoadDraftBody,
   onReloadChapter,
+  onRewriteWithFeedback,
   onToast,
 }: StudioToolboxModalProps) {
   const [section, setSection] = useState<ToolboxSection>(initialSection)
@@ -1401,8 +1403,24 @@ export function StudioToolboxModal({
                       </button>
                     </div>
                     {teamReply && (
-                      <div className="rounded-xl border p-4 text-xs leading-relaxed whitespace-pre-wrap" style={{ background: 'var(--bg-paper)', borderColor: 'var(--border)' }}>
-                        {teamReply}
+                      <div className="space-y-2.5">
+                        <div className="rounded-xl border p-4 text-xs leading-relaxed whitespace-pre-wrap" style={{ background: 'var(--bg-paper)', borderColor: 'var(--border)' }}>
+                          {teamReply}
+                        </div>
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRewriteWithFeedback(`请逐条落实以下「${teamRole}」审稿意见，重写优化第 ${book.number} 章：\n${teamReply}`)
+                              onClose()
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer"
+                            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            按此审稿意见一键重写本章
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>

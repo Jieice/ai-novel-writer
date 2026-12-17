@@ -13,6 +13,7 @@ interface LeftSidebarProps {
   onDeleteChapter: (n: number) => void
   onImportTxt: (text: string, filename: string) => void
   onOpenReader: () => void
+  onOpenBatchWrite: () => void
   onExportChapter: () => void
   models: string[]
   selectedModel: string
@@ -30,6 +31,7 @@ export function LeftSidebar({
   onDeleteChapter,
   onImportTxt,
   onOpenReader,
+  onOpenBatchWrite,
   onExportChapter,
   models,
   selectedModel,
@@ -258,6 +260,7 @@ export function LeftSidebar({
           profileRevision={profileRevision}
           autoSwap={autoSwap}
           onSelectChapter={onSelectChapter}
+          onOpenBatchWrite={onOpenBatchWrite}
           onToast={onToast}
         />
       )}

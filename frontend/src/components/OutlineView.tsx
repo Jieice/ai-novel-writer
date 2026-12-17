@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   BookOpen,
+  Layers,
 } from 'lucide-react'
 import { postBook } from '../api'
 
@@ -18,6 +19,7 @@ interface OutlineViewProps {
   profileRevision?: string
   autoSwap: boolean
   onSelectChapter: (n: number) => void
+  onOpenBatchWrite: () => void
   onToast: (msg: string, isError?: boolean) => void
 }
 
@@ -86,6 +88,7 @@ export function OutlineView({
   profileRevision,
   autoSwap,
   onSelectChapter,
+  onOpenBatchWrite,
   onToast,
 }: OutlineViewProps) {
   const [text, setText] = useState('')
@@ -217,6 +220,20 @@ export function OutlineView({
         </div>
 
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onOpenBatchWrite}
+            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer"
+            style={{
+              borderColor: 'var(--border)',
+              background: 'var(--bg-elevated)',
+              color: 'var(--ink)',
+            }}
+            title="从大纲一键批量连写多个章节"
+          >
+            <Layers className="h-3 w-3" style={{ color: 'var(--accent)' }} />
+            连写
+          </button>
           <button
             type="button"
             onClick={() => setShowGen((v) => !v)}

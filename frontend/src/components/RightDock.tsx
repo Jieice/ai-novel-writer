@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Wand2,
   Brain,
@@ -14,11 +14,30 @@ import {
   Loader2,
   ChevronDown,
   ChevronRight,
+  MessageCircle,
+  Palette,
+  Send,
+  Square,
+  Plus,
+  Trash2,
+  Copy,
 } from 'lucide-react'
 import type { BookState, CheckResult, SearchHit, SuggestRow } from '../types'
-import { postBook } from '../api'
+import { postBook, streamWrite } from '../api'
 
-export type DockTab = 'ai' | 'memory' | 'check' | 'history'
+export type DockTab = 'ai' | 'chat' | 'memory' | 'check' | 'history'
+
+interface StylePreset {
+  id: string
+  name: string
+  builtin: boolean
+  prompt: string
+}
+
+interface ChatTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
 
 const POLISH_MODES = ['保持原风格', '减少套话', '调整节奏', '人物对白'] as const
 
@@ -44,6 +63,7 @@ interface RightDockProps {
   autoSwap: boolean
   busy: boolean
   onRunHumanize: () => void
+  onContinueWithIdea: (idea: string) => void
   searchQuery: string
   onSearchQueryChange: (q: string) => void
   onSelectChapter: (n: number) => void
@@ -83,6 +103,7 @@ export function RightDock({
   autoSwap,
   busy,
   onRunHumanize,
+  onContinueWithIdea,
   searchQuery,
   onSearchQueryChange,
   onSelectChapter,
@@ -107,6 +128,99 @@ export function RightDock({
   const [searchHits, setSearchHits] = useState<SearchHit[]>([])
   const [previewingId, setPreviewingId] = useState<number | null>(null)
   const [previewBody, setPreviewBody] = useState<string>('')
+
+  // Writing Style Presets state
+  const [styleList, setStyleList] = useState<StylePreset[]>([])
+  const [activeStyleId, setActiveStyleId] = useState('builtin-default')
+  const [showAddStyle, setShowAddStyle] = useState(false)
+  const [customStyleName, setCustomStyleName] = useState('')
+  const [customStylePrompt, setCustomStylePrompt] = useState('')
+
+  // Book-Aware Story Chat state
+  const [chatHistory, setChatHistory] = useState<ChatTurn[]>([])
+  const [chatInput, setChatInput] = useState('')
+  const [chatBusy, setChatBusy] = useState(false)
+  const chatAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    let active = true
+    postBook<{ activeId: string; styles: StylePreset[] }>({ op: 'styles_load', n: 0 })
+      .then((res) => {
+        if (!active) return
+        setStyleList(res.styles || [])
+        setActiveStyleId(res.activeId || 'builtin-default')
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [book.title])
+
+  async function saveStyleState(nextActiveId: string, nextStyles: StylePreset[], msg?: string) {
+    setActiveStyleId(nextActiveId)
+    setStyleList(nextStyles)
+    try {
+      const res = await postBook<{ activeId: string; styles: StylePreset[] }>({
+        op: 'styles_save',
+        n: 0,
+        activeId: nextActiveId,
+        styles: nextStyles,
+      })
+      setActiveStyleId(res.activeId)
+      setStyleList(res.styles)
+      if (msg) onToast(msg)
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true)
+    }
+  }
+
+  async function sendChat(textOverride?: string) {
+    const text = (textOverride ?? chatInput).trim()
+    if (!text || chatBusy) return
+    if (!selectedModel) {
+      onToast('请先选择或启动模型', true)
+      return
+    }
+    const nextHistory: ChatTurn[] = [...chatHistory, { role: 'user', content: text }]
+    setChatHistory([...nextHistory, { role: 'assistant', content: '' }])
+    setChatInput('')
+    setChatBusy(true)
+    const ctrl = new AbortController()
+    chatAbortRef.current = ctrl
+    try {
+      const prof = (book.profiles || []).find((p) => p.name === selectedModel)
+      let acc = ''
+      await streamWrite(
+        {
+          op: 'chat',
+          n: book.number,
+          model: selectedModel,
+          profileRevision: prof?.revision,
+          autoSwap,
+          body,
+          storyline: book.storyline || '主线',
+          messages: nextHistory,
+        },
+        (chunk) => {
+          acc += chunk
+          setChatHistory((prev) => {
+            const copy = [...prev]
+            if (copy.length > 0) copy[copy.length - 1] = { role: 'assistant', content: acc }
+            return copy
+          })
+        },
+        ctrl.signal,
+      )
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        onToast(err instanceof Error ? err.message : String(err), true)
+        setChatHistory(nextHistory)
+      }
+    } finally {
+      chatAbortRef.current = null
+      setChatBusy(false)
+    }
+  }
 
   const perspectiveNames = useMemo(() => Object.keys(book.perspectives || {}), [book.perspectives])
   const peopleEntries = useMemo(() => Object.entries(book.state?.人物 || {}), [book.state])
@@ -263,6 +377,7 @@ export function RightDock({
 
   const tabs: Array<{ key: DockTab; label: string; icon: typeof Wand2; badge?: number }> = [
     { key: 'ai', label: 'AI 洗稿', icon: Wand2 },
+    { key: 'chat', label: '灵感聊', icon: MessageCircle },
     { key: 'memory', label: '记忆', icon: Brain, badge: clueEntries.length || undefined },
     { key: 'check', label: '查错', icon: ShieldCheck, badge: book.issues?.length || undefined },
     { key: 'history', label: '搜/史', icon: History },
@@ -270,8 +385,8 @@ export function RightDock({
 
   return (
     <div className="flex h-full flex-col overflow-hidden" style={{ background: 'var(--bg-sidebar)' }}>
-      {/* Clean 4-tab dock bar */}
-      <div className="grid grid-cols-4 gap-1 border-b px-2 py-2" style={{ borderColor: 'var(--border)' }}>
+      {/* Clean 5-tab dock bar */}
+      <div className="grid grid-cols-5 gap-1 border-b px-1.5 py-2" style={{ borderColor: 'var(--border)' }}>
         {tabs.map((t) => {
           const Icon = t.icon
           const active = tab === t.key
@@ -457,7 +572,248 @@ export function RightDock({
                 />
               </label>
             </section>
+
+            {/* Writing Style & Prompt Templates Card */}
+            <section
+              className="rounded-xl border p-3 space-y-2.5"
+              style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)' }}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Palette className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                  本书写作风格模板
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddStyle((v) => !v)}
+                  className="inline-flex items-center gap-0.5 text-[11px] font-medium cursor-pointer"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  <Plus className="h-3 w-3" />
+                  自定义
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {styleList.map((st) => {
+                  const active = st.id === activeStyleId
+                  return (
+                    <div key={st.id} className="inline-flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => void saveStyleState(st.id, styleList, `已切换写作风格：${st.name}`)}
+                        className="rounded-lg border px-2 py-1 text-[11px] cursor-pointer transition-colors"
+                        style={{
+                          borderColor: active ? 'var(--accent)' : 'var(--border)',
+                          background: active ? 'var(--accent-soft)' : 'var(--bg-app)',
+                          color: active ? 'var(--accent)' : 'var(--ink)',
+                          fontWeight: active ? 600 : 400,
+                        }}
+                        title={st.prompt || '跟随全书原本风格'}
+                      >
+                        {st.name}
+                      </button>
+                      {!st.builtin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = styleList.filter((x) => x.id !== st.id)
+                            const nextActive = active ? 'builtin-default' : activeStyleId
+                            void saveStyleState(nextActive, next, `已删除自定义风格「${st.name}」`)
+                          }}
+                          className="ml-0.5 p-0.5 cursor-pointer"
+                          style={{ color: 'var(--ink-faint)' }}
+                          title="删除此自定义风格"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+
+              {(() => {
+                const cur = styleList.find((s) => s.id === activeStyleId)
+                return cur?.prompt ? (
+                  <div
+                    className="rounded-lg px-2.5 py-2 text-[11px] leading-relaxed"
+                    style={{ background: 'var(--bg-app)', color: 'var(--ink-muted)' }}
+                  >
+                    {cur.prompt}
+                  </div>
+                ) : null
+              })()}
+
+              {showAddStyle && (
+                <div className="space-y-2 border-t pt-2" style={{ borderColor: 'var(--border)' }}>
+                  <input
+                    type="text"
+                    value={customStyleName}
+                    onChange={(e) => setCustomStyleName(e.target.value)}
+                    placeholder="风格名称（如：江南式抒情 / 癫狂搞笑）"
+                    className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+                  />
+                  <textarea
+                    rows={3}
+                    value={customStylePrompt}
+                    onChange={(e) => setCustomStylePrompt(e.target.value)}
+                    placeholder="写下这段风格的 Prompt 要求（续写和重写时自动生效）…"
+                    className="w-full resize-none rounded-lg border p-2 text-xs outline-none"
+                    style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!customStyleName.trim() || !customStylePrompt.trim()) {
+                        return onToast('请填写风格名称和 Prompt 要求', true)
+                      }
+                      const item: StylePreset = {
+                        id: `custom-${Date.now().toString(36)}`,
+                        name: customStyleName.trim(),
+                        builtin: false,
+                        prompt: customStylePrompt.trim(),
+                      }
+                      setCustomStyleName('')
+                      setCustomStylePrompt('')
+                      setShowAddStyle(false)
+                      void saveStyleState(item.id, [...styleList, item], `已保存并启用「${item.name}」`)
+                    }}
+                    className="w-full rounded-lg py-1.5 text-xs font-semibold cursor-pointer"
+                    style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                  >
+                    保存并启用此风格
+                  </button>
+                </div>
+              )}
+            </section>
           </>
+        )}
+
+        {tab === 'chat' && (
+          <div className="flex h-full flex-col gap-2.5">
+            <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+              <span>已自动挂载全书设定、大纲与前文记忆</span>
+              {chatHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setChatHistory([])}
+                  className="underline cursor-pointer"
+                  style={{ color: 'var(--ink-faint)' }}
+                >
+                  清空对话
+                </button>
+              )}
+            </div>
+
+            {chatHistory.length === 0 && (
+              <div
+                className="rounded-xl border p-3 space-y-2"
+                style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)' }}
+              >
+                <div className="text-xs font-semibold">卡文了？和懂全书的 AI 责编聊两句</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    `帮我想 3 个第 ${book.number} 章的强悬念反转钩子`,
+                    '分析一下本章人物动机有没有漏洞',
+                    '前面的伏笔怎么在这一章自然呼应？',
+                  ].map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      disabled={chatBusy}
+                      onClick={() => void sendChat(q)}
+                      className="rounded-lg border px-2 py-1 text-left text-[11px] cursor-pointer hover:opacity-85"
+                      style={{ borderColor: 'var(--border)', background: 'var(--bg-app)', color: 'var(--ink)' }}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
+              {chatHistory.map((turn, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-xl border p-2.5 text-xs leading-relaxed whitespace-pre-wrap"
+                  style={{
+                    background: turn.role === 'user' ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                    borderColor: turn.role === 'user' ? 'var(--accent)' : 'var(--border)',
+                    color: 'var(--ink)',
+                  }}
+                >
+                  <div className="mb-1 text-[10px] font-semibold" style={{ color: turn.role === 'user' ? 'var(--accent)' : 'var(--ink-faint)' }}>
+                    {turn.role === 'user' ? '我' : `AI 责编（${selectedModel || '模型'}）`}
+                  </div>
+                  <div>{turn.content || (chatBusy && idx === chatHistory.length - 1 ? '思考中…' : '')}</div>
+                  {turn.role === 'assistant' && turn.content && !(chatBusy && idx === chatHistory.length - 1) && (
+                    <div className="mt-2 flex items-center gap-1.5 border-t pt-1.5" style={{ borderColor: 'var(--border)' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(turn.content).then(() => onToast('已复制该回复'))
+                        }}
+                        className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] cursor-pointer"
+                        style={{ borderColor: 'var(--border)', background: 'var(--bg-app)', color: 'var(--ink-muted)' }}
+                      >
+                        <Copy className="h-2.5 w-2.5" /> 复制
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onContinueWithIdea(turn.content.slice(0, 600))}
+                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
+                        style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                      >
+                        <Sparkles className="h-2.5 w-2.5" /> 按此思路续写
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-end gap-1.5 pt-1">
+              <textarea
+                rows={2}
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    void sendChat()
+                  }
+                }}
+                placeholder="问剧情、聊脑洞、问人物关系… (Enter 发送)"
+                className="flex-1 resize-none rounded-xl border p-2 text-xs outline-none"
+                style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+              />
+              {chatBusy ? (
+                <button
+                  type="button"
+                  onClick={() => chatAbortRef.current?.abort()}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl cursor-pointer"
+                  style={{ background: 'var(--danger)', color: '#fff' }}
+                  title="停止回复"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!chatInput.trim()}
+                  onClick={() => void sendChat()}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl cursor-pointer disabled:opacity-40"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                  title="发送"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
         )}
 
         {tab === 'memory' && (

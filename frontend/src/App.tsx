@@ -25,6 +25,7 @@ import { StudioToolboxModal } from './components/StudioToolboxModal'
 import { BookshelfModal } from './components/BookshelfModal'
 import { ChapterReaderModal } from './components/ChapterReaderModal'
 import { StoryBibleModal } from './components/StoryBibleModal'
+import { BatchWriteModal } from './components/BatchWriteModal'
 
 function pickWashModel(models: string[]): string {
   return (
@@ -63,6 +64,7 @@ export function App() {
   const [bibleOpen, setBibleOpen] = useState(false)
   const [shelfOpen, setShelfOpen] = useState(false)
   const [readerOpen, setReaderOpen] = useState(false)
+  const [batchOpen, setBatchOpen] = useState(false)
   const [localStatus, setLocalStatus] = useState<LocalStatus | null>(null)
   const [autoSwap, setAutoSwap] = useState<boolean>(() => {
     try {
@@ -879,6 +881,7 @@ export function App() {
                   onDeleteChapter={handleDeleteChapter}
                   onImportTxt={handleImportTxt}
                   onOpenReader={() => setReaderOpen(true)}
+                  onOpenBatchWrite={() => setBatchOpen(true)}
                   onExportChapter={handleExportChapter}
                   models={book.models}
                   selectedModel={selectedModel}
@@ -950,6 +953,7 @@ export function App() {
                   autoSwap={autoSwap}
                   busy={busy}
                   onRunHumanize={() => handleHumanize()}
+                  onContinueWithIdea={(idea) => void handleContinue(idea, targetWords)}
                   searchQuery={searchQuery}
                   onSearchQueryChange={setSearchQuery}
                   onSelectChapter={handleSelectChapter}
@@ -993,6 +997,7 @@ export function App() {
           setFacts(nextFacts)
         }}
         onReloadChapter={loadChapter}
+        onRewriteWithFeedback={(feedback) => void handleRewriteChapter(feedback, targetWords)}
         onToast={showToast}
       />
 
@@ -1023,6 +1028,24 @@ export function App() {
         profileRevision={getProfileRev(selectedModel)}
         autoSwap={autoSwap}
         onClose={() => setBibleOpen(false)}
+        onToast={showToast}
+      />
+
+      {/* Outline Batch Auto-Write Modal */}
+      <BatchWriteModal
+        open={batchOpen}
+        book={book}
+        chapters={book.chapters}
+        selectedModel={selectedModel}
+        washModel={washModel}
+        typoModel={typoModel}
+        profileRevision={getProfileRev(selectedModel)}
+        washProfileRevision={getProfileRev(washModel)}
+        typoProfileRevision={typoModel ? getProfileRev(typoModel) : undefined}
+        naturalStyle={naturalStyle}
+        autoSwap={autoSwap}
+        onClose={() => setBatchOpen(false)}
+        onReloadChapter={loadChapter}
         onToast={showToast}
       />
 

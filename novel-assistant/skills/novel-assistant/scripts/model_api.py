@@ -84,6 +84,14 @@ def store_profile(name, item):
 def _build_messages(packet):
     if packet is None:
         return [dict(role='user', content='请只回复 OK。')]
+    if packet['模式'] == '灵感对话':
+        msgs = [dict(role='system', content=packet['指令'])]
+        for turn in (packet.get('历史') or []):
+            role = 'assistant' if turn.get('role') == 'assistant' else 'user'
+            content = str(turn.get('content') or '').strip()
+            if content:
+                msgs.append(dict(role=role, content=content))
+        return msgs
     if packet['模式'] in ('协作审稿', '剧情推演', '人物模拟', '规则推演', '记忆压缩', '设定生成'):
         return [dict(role='system', content=packet['指令']),
                 dict(role='user', content=json.dumps(packet['材料'], ensure_ascii=False))]
