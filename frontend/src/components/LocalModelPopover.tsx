@@ -1,0 +1,362 @@
+import { useState } from 'react'
+import { Cpu, Play, Square, RefreshCw, Zap, Loader2, X, Plus, Trash2, Save } from 'lucide-react'
+import type { LocalSlot, LocalStatus, ModelProfile } from '../types'
+import { postBook } from '../api'
+
+interface LocalModelPopoverProps {
+  chapterNumber: number
+  status: LocalStatus | null
+  autoSwap: boolean
+  onToggleAutoSwap: (v: boolean) => void
+  onStatusUpdated: (st: LocalStatus, profiles?: ModelProfile[], models?: string[]) => void
+  onToast: (msg: string, isError?: boolean) => void
+}
+
+export function LocalModelPopover({
+  chapterNumber,
+  status,
+  autoSwap,
+  onToggleAutoSwap,
+  onStatusUpdated,
+  onToast,
+}: LocalModelPopoverProps) {
+  const [open, setOpen] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draftJson, setDraftJson] = useState('')
+
+  const slots = status?.slots || []
+  const activeSlot = slots.find((s) => s.ready) || null
+  const gpu = status?.gpu || null
+  const vramPct = gpu && gpu.totalMiB > 0 ? Math.min(100, Math.round((gpu.usedMiB / gpu.totalMiB) * 100)) : 0
+
+  async function refresh() {
+    try {
+      const st = await postBook<LocalStatus>({ op: 'local_status', n: chapterNumber })
+      onStatusUpdated(st)
+    } catch {
+      // silent
+    }
+  }
+
+  async function handleStart(slot: LocalSlot) {
+    setBusyId(slot.id)
+    onToast(`正在热切到「${slot.name}」（自动先卸载其他显存模型）…`)
+    try {
+      const st = await postBook<LocalStatus>({ op: 'local_start', n: chapterNumber, id: slot.id })
+      onStatusUpdated(st, st.profiles, st.models)
+      onToast(`「${slot.name}」已就绪！`)
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleStop(id?: string) {
+    setBusyId(id || '__all__')
+    try {
+      const st = await postBook<LocalStatus>({ op: 'local_stop', n: chapterNumber, id })
+      onStatusUpdated(st)
+      onToast(id ? '已卸载该模型并释放显存' : '已卸载全部本地模型，显存已释放')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  function openEditor() {
+    const clean = slots.map(({ listening: _l, ready: _r, managed: _m, installed: _i, ...rest }) => rest)
+    setDraftJson(JSON.stringify(clean, null, 2))
+    setEditing(true)
+  }
+
+  async function handleSaveSlots() {
+    try {
+      const parsed = JSON.parse(draftJson)
+      const st = await postBook<LocalStatus>({ op: 'local_save_slots', n: chapterNumber, slots: parsed })
+      onStatusUpdated(st)
+      setEditing(false)
+      onToast('本地启动槽位已保存')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true)
+    }
+  }
+
+  function addSampleSlot() {
+    try {
+      const arr = JSON.parse(draftJson || '[]')
+      arr.push({
+        id: `local-${arr.length + 1}`,
+        name: '自定义本地模型',
+        role: 'write',
+        port: 18080,
+        modelId: 'local-model',
+        profileName: '自定义本地模型',
+        executable: 'C:\\path\\to\\llama-server.exe',
+        args: ['-m', 'C:\\path\\to\\model.gguf', '--host', '127.0.0.1', '--port', '18080', '-ngl', '99'],
+        cwd: 'C:\\path\\to',
+        temperature: 0.7,
+        tokens: 4096,
+      })
+      setDraftJson(JSON.stringify(arr, null, 2))
+    } catch {
+      onToast('JSON 格式有误，无法添加模板', true)
+    }
+  }
+
+  return (
+    <div className="relative">
+      {/* Topbar Live GPU & Local Model Pill */}
+      <button
+        type="button"
+        onClick={() => {
+          setOpen((v) => !v)
+          refresh()
+        }}
+        className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
+        style={{
+          borderColor: activeSlot ? 'var(--ok)' : 'var(--border)',
+          background: activeSlot ? 'var(--ok-soft)' : 'var(--bg-app)',
+          color: activeSlot ? 'var(--ok)' : 'var(--ink)',
+        }}
+        title="本机模型一键启停与 30B/4B 显存热切"
+      >
+        {busyId ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Cpu className="h-3.5 w-3.5" />
+        )}
+        <span className="max-w-[140px] truncate">
+          {busyId
+            ? '热切中…'
+            : activeSlot
+              ? activeSlot.role === 'wash'
+                ? '4B 洗稿就绪'
+                : '30B 写作就绪'
+              : '本机模型'}
+        </span>
+        {gpu && (
+          <span className="hidden text-[10px] opacity-80 xl:inline tabular-nums">
+            {(gpu.usedMiB / 1024).toFixed(1)}/{(gpu.totalMiB / 1024).toFixed(0)}G
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div
+            className="absolute right-0 top-10 z-50 w-[360px] rounded-2xl border p-3.5 space-y-3"
+            style={{
+              background: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-float)',
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <Cpu className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+                本机模型热切控制器
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={refresh}
+                  className="rounded-md p-1 cursor-pointer hover:opacity-75"
+                  style={{ color: 'var(--ink-muted)' }}
+                  title="刷新状态"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="rounded-md p-1 cursor-pointer hover:opacity-75"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* GPU Bar */}
+            {gpu && (
+              <div
+                className="rounded-xl border p-2.5 space-y-1.5"
+                style={{ background: 'var(--bg-app)', borderColor: 'var(--border)' }}
+              >
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-medium truncate">{gpu.name}</span>
+                  <span className="tabular-nums shrink-0" style={{ color: 'var(--ink-muted)' }}>
+                    {(gpu.usedMiB / 1024).toFixed(1)} / {(gpu.totalMiB / 1024).toFixed(1)} GiB ({vramPct}%)
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full" style={{ background: 'var(--bg-subtle)' }}>
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${vramPct}%`,
+                      background: vramPct > 88 ? 'var(--warn)' : 'var(--ok)',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Auto Hot-Swap Toggle */}
+            <label
+              className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs cursor-pointer"
+              style={{
+                background: autoSwap ? 'var(--accent-soft)' : 'var(--bg-app)',
+                borderColor: autoSwap ? 'var(--accent)' : 'var(--border)',
+              }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Zap className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                <div>
+                  <div className="font-medium">写作 / 洗稿自动热切显存</div>
+                  <div className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                    点洗稿自动卸 30B 起 4B (GPU)，点续写自动切回 30B
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={autoSwap}
+                onChange={(e) => onToggleAutoSwap(e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+            </label>
+
+            {/* Slot Cards */}
+            {!editing ? (
+              <div className="space-y-2">
+                {slots.length === 0 ? (
+                  <p className="py-3 text-center text-xs" style={{ color: 'var(--ink-faint)' }}>
+                    暂未配置本地模型槽位，点下方「配置槽位」添加。
+                  </p>
+                ) : (
+                  slots.map((slot) => {
+                    const isBusy = busyId === slot.id
+                    return (
+                      <div
+                        key={slot.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border p-2.5"
+                        style={{
+                          background: slot.ready ? 'var(--ok-soft)' : 'var(--bg-app)',
+                          borderColor: slot.ready ? 'var(--ok)' : 'var(--border)',
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold truncate">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ background: slot.ready ? 'var(--ok)' : 'var(--ink-faint)' }}
+                            />
+                            {slot.name}
+                          </div>
+                          <div className="mt-0.5 text-[10px] truncate" style={{ color: 'var(--ink-muted)' }}>
+                            127.0.0.1:{slot.port} · {slot.ready ? 'GPU 已就绪' : slot.installed ? '待机（零显存）' : '路径缺失'}
+                          </div>
+                        </div>
+                        {slot.ready ? (
+                          <button
+                            type="button"
+                            disabled={!!busyId}
+                            onClick={() => handleStop(slot.id)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-45"
+                            style={{ borderColor: 'var(--border)', background: 'var(--bg-elevated)', color: 'var(--danger)' }}
+                          >
+                            {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Square className="h-3 w-3 fill-current" />}
+                            卸载
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!!busyId || !slot.installed}
+                            onClick={() => handleStart(slot)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                          >
+                            {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3 fill-current" />}
+                            {activeSlot ? '热切' : '启动'}
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={openEditor}
+                    className="text-[11px] underline cursor-pointer"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    配置本地启动命令
+                  </button>
+                  {activeSlot && (
+                    <button
+                      type="button"
+                      disabled={!!busyId}
+                      onClick={() => handleStop()}
+                      className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                      style={{ borderColor: 'var(--danger)', color: 'var(--danger)', background: 'var(--danger-soft)' }}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      全部卸载释放显存
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span style={{ color: 'var(--ink-muted)' }}>槽位 JSON (~/.ai-novel-writer/local_slots.json)</span>
+                  <button
+                    type="button"
+                    onClick={addSampleSlot}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-medium cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <Plus className="h-3 w-3" />
+                    加模板
+                  </button>
+                </div>
+                <textarea
+                  rows={9}
+                  value={draftJson}
+                  onChange={(e) => setDraftJson(e.target.value)}
+                  className="w-full resize-none rounded-lg border p-2 font-mono text-[11px] outline-none"
+                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+                />
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditing(false)}
+                    className="rounded-lg border px-2.5 py-1 text-xs cursor-pointer"
+                    style={{ borderColor: 'var(--border)', color: 'var(--ink-muted)' }}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveSlots}
+                    className="inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold cursor-pointer"
+                    style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                  >
+                    <Save className="h-3 w-3" />
+                    保存
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

@@ -33,6 +33,7 @@ import lexicon
 import voice_stats
 import craft
 import prose_wash as humanize
+import local_runner
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
 WRITE_TIMEOUT = 180
@@ -374,7 +375,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', mime + '; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; object-src 'none'")
+        self.send_header('Content-Security-Policy',
+                         "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'")
         self.send_header('Content-Length', str(len(payload)))
         try:
             self.end_headers()
@@ -384,24 +386,34 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def do_GET(self):
-        assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-                  '/relations.js': ('relations.js', 'text/javascript'),
-                  '/scenarios.js': ('scenarios.js', 'text/javascript'),
-                  '/outline.js': ('outline.js', 'text/javascript'),
-                  '/drafts.js': ('drafts.js', 'text/javascript'),
-                  '/recorder.js': ('recorder.js', 'text/javascript'),
-                  '/notebook.js': ('notebook.js', 'text/javascript'),
-                  '/insights.js': ('insights.js', 'text/javascript'),
-                  '/team.js': ('team.js', 'text/javascript'),
-                  '/eval.js': ('eval.js', 'text/javascript'),
-                  '/organize.js': ('organize.js', 'text/javascript'),
-                  '/ledger.js': ('ledger.js', 'text/javascript'),
-                  '/craft.js': ('craft.js', 'text/javascript'),
-                  '/world.js': ('world.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+        assets = {'/': ('studio-next.html', 'text/html'),
+                  '/studio-next.js': ('studio-next.js', 'text/javascript'),
+                  '/studio-next.css': ('studio-next.css', 'text/css')}
         if self.path not in assets:
             return self.send_error(404)
         name, mime = assets[self.path]
         self.reply((WEB / name).read_bytes(), mime)
+
+    def _sync_slot_profile(self, slot_id):
+        slots = local_runner.read_slots()
+        slot = next((s for s in slots if s['id'] == slot_id), None)
+        if not slot:
+            return
+        pname = slot['profileName']
+        url = f"http://127.0.0.1:{slot['port']}/v1"
+        existing = self.server.models.get(pname)
+        if existing is not None:
+            return
+        item = ai.profile(dict(
+            name=pname,
+            url=url,
+            model=slot['modelId'],
+            key='',
+            temperature=slot.get('temperature', 0.7),
+            tokens=slot.get('tokens', 4096),
+        ))
+        ai.save_profile(item)
+        self.server.models[pname] = item
 
     def do_POST(self):
         host = f'127.0.0.1:{self.server.server_port}'
@@ -414,7 +426,10 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > 8 * 1024 * 1024:
                 return self.send_error(413)
             data = json.loads(self.rfile.read(length), object_pairs_hook=identity.unique)
-            if data.get('op') in ('scenario_cast', 'scenario_preview', 'scenario_run',
+            if data.get('op') == 'local_status':
+                return self.reply(local_runner.status())
+            if data.get('op') in ('local_start', 'local_stop', 'local_save_slots',
+                                  'scenario_cast', 'scenario_preview', 'scenario_run',
                                   'memory_compress_preview', 'memory_compress_run',
                                   'eval_preview', 'eval_run',
                                   'team_save', 'team_preview', 'team_review', 'write', 'humanize', 'outline_generate',
@@ -422,7 +437,22 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.server.write_lock.acquire(blocking=False):
                     return self.reply(dict(error='已有模型任务正在运行'), status=409)
                 try:
+                    if data['op'] == 'local_start':
+                        st = local_runner.start(data['id'])
+                        self._sync_slot_profile(data['id'])
+                        st['profiles'] = [p.public() for p in self.server.models.values() if isinstance(p, ai.Profile)]
+                        st['models'] = sorted(self.server.models.keys())
+                        return self.reply(st)
+                    if data['op'] == 'local_stop':
+                        return self.reply(local_runner.stop(data.get('id')))
+                    if data['op'] == 'local_save_slots':
+                        local_runner.save_slots(data['slots'])
+                        return self.reply(local_runner.status())
                     if data['op'] in ('scenario_cast', 'scenario_preview', 'scenario_run'):
+                        if data['op'] == 'scenario_run' and data.get('autoSwap') is True:
+                            target_m = self.server.models.get(data.get('model'))
+                            if isinstance(target_m, ai.Profile):
+                                local_runner.ensure_for_url(target_m.url)
                         return self.reply(scenarios.simulate(self.server.root, data, self.server.models,
                                                              self.server.write_timeout))
                     if data['op'] in ('memory_compress_preview', 'memory_compress_run'):
@@ -436,11 +466,23 @@ class Handler(BaseHTTPRequestHandler):
                     if data['op'] == 'team_save':
                         return self.reply(team.save(self.server.root, data, self.server.models))
                     if data['op'] in ('team_preview', 'team_review'):
+                        if data['op'] == 'team_review' and data.get('autoSwap') is True:
+                            target_m = self.server.models.get(data.get('model'))
+                            if isinstance(target_m, ai.Profile):
+                                local_runner.ensure_for_url(target_m.url)
                         return self.reply(team.review(self.server.root, data, self.server.models,
                                                       self.server.write_timeout, prepare_write))
                     if data['op'] == 'outline_generate':
+                        if data.get('autoSwap') is True:
+                            target_m = self.server.models.get(data.get('model'))
+                            if isinstance(target_m, ai.Profile):
+                                local_runner.ensure_for_url(target_m.url)
                         return self.reply(outline.generate(data, self.server.models, self.server.write_timeout))
                     if data['op'] == 'suggest':
+                        if data.get('autoSwap') is True:
+                            target_m = self.server.models.get(data.get('model'))
+                            if isinstance(target_m, ai.Profile):
+                                local_runner.ensure_for_url(target_m.url)
                         return self.reply(recorder.suggest(self.server.root, data, self.server.models,
                                                            self.server.write_timeout))
                     if data['op'] == 'humanize':
@@ -452,6 +494,8 @@ class Handler(BaseHTTPRequestHandler):
                     if isinstance(command, ai.Profile):
                         if data.get('profileRevision') != command.revision:
                             raise ValueError('模型配置已变化，请重新打开模型设置')
+                        if data.get('autoSwap') is True:
+                            local_runner.ensure_for_url(command.url)
                         text = ai.complete(command, packet, self.server.write_timeout)
                         return self.reply(json.dumps(dict(text=text, done=True)).encode() + b'\n',
                                           'application/x-ndjson')

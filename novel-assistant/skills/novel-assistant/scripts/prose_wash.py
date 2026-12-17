@@ -1,6 +1,7 @@
 """双阶段去 AI 味洗稿与源头自然网文白话约束。"""
 import re
 import model_api as ai
+import local_runner
 
 NATURAL_PROSE_RULE = (
     '文风要求：用自然口语化的中文网文白话讲故事，长短句自然错落，多写具体动作、人物盘算和接地气对白；'
@@ -114,6 +115,9 @@ def run(root, data, models, timeout):
     if typo_name:
         typo_profile = _pick_profile(models, typo_name, data.get('typoRevision'), '校对模型')
     call_timeout = max(int(timeout), 300)
+    auto_swap = data.get('autoSwap') is True
+    if auto_swap:
+        local_runner.ensure_for_url(wash_profile.url, timeout=120)
     chunks = split_chunks(target)
     washed_parts = []
     extra = dict(top_p=0.95, top_k=20, presence_penalty=0.3,
@@ -124,6 +128,8 @@ def run(root, data, models, timeout):
         washed_parts.append(strip_thinking(out))
     result_parts = washed_parts
     if typo_profile is not None:
+        if auto_swap:
+            local_runner.ensure_for_url(typo_profile.url, timeout=120)
         fixed_parts = []
         for washed in washed_parts:
             packet = dict(模式='错字校对', 指令=TYPO_SYSTEM, 洗稿=washed)

@@ -5,7 +5,7 @@
 **面向中文长篇与连载的本地写作工作台**  
 Markdown 本地存稿 · 按章追踪人物与伏笔 · 实测可过朱雀的双阶段去 AI 味管线
 
-**当前版本 [v3.9.14](https://github.com/Jieice/ai-novel-writer/releases/latest)** · [Windows 便携版](https://github.com/Jieice/ai-novel-writer/releases/latest) · [独立技能包](https://github.com/Jieice/ai-novel-writer/releases/latest/download/novel-assistant-skill.zip) · [完整手册](docs/guide.md)
+**当前版本 [v3.9.15](https://github.com/Jieice/ai-novel-writer/releases/latest)** · [Windows 便携版](https://github.com/Jieice/ai-novel-writer/releases/latest) · [独立技能包](https://github.com/Jieice/ai-novel-writer/releases/latest/download/novel-assistant-skill.zip) · [完整手册](docs/guide.md)
 
 </div>
 

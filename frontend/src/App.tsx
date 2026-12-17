@@ -1,0 +1,774 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
+import {
+  BookMarked,
+  PanelLeft,
+  PanelRight,
+  Sun,
+  Moon,
+  Leaf,
+  Settings2,
+  Save,
+  Database,
+  Loader2,
+} from 'lucide-react'
+import type { BookState, LocalStatus, ModelProfile, PendingDiff, ThemeMode } from './types'
+import { countChineseWords, postBook, streamWrite } from './api'
+import { LeftSidebar } from './components/LeftSidebar'
+import { NovelEditor } from './components/NovelEditor'
+import { RightDock, type DockTab } from './components/RightDock'
+import { ModelSettingsModal } from './components/ModelSettingsModal'
+import { LocalModelPopover } from './components/LocalModelPopover'
+import { StudioToolboxModal } from './components/StudioToolboxModal'
+
+function pickWashModel(models: string[]): string {
+  return (
+    models.find((m) => /洗|4b|humanize|deai|去ai/i.test(m)) ||
+    models[0] ||
+    ''
+  )
+}
+
+function pickWriteModel(models: string[]): string {
+  return (
+    models.find((m) => !/洗|humanize|deai|去ai/i.test(m)) ||
+    models[0] ||
+    ''
+  )
+}
+
+export function App() {
+  const [book, setBook] = useState<BookState | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  const [body, setBody] = useState('')
+  const [facts, setFacts] = useState<Record<string, unknown>>({})
+  const [savedBody, setSavedBody] = useState('')
+  const [savedFactsJson, setSavedFactsJson] = useState('{}')
+
+  const [theme, setTheme] = useState<ThemeMode>('day')
+  const [showLeft, setShowLeft] = useState(true)
+  const [showRight, setShowRight] = useState(true)
+  const [dockTab, setDockTab] = useState<DockTab>('ai')
+  const [modelsOpen, setModelsOpen] = useState(false)
+  const [toolboxOpen, setToolboxOpen] = useState(false)
+  const [localStatus, setLocalStatus] = useState<LocalStatus | null>(null)
+  const [autoSwap, setAutoSwap] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('ai-novel-writer-autoswap')
+      return saved === null ? true : saved === '1'
+    } catch {
+      return true
+    }
+  })
+
+  // AI settings
+  const [selectedModel, setSelectedModel] = useState('')
+  const [washModel, setWashModel] = useState('')
+  const [typoModel, setTypoModel] = useState('')
+  const [naturalStyle, setNaturalStyle] = useState(true)
+  const [polishMode, setPolishMode] = useState('保持原风格')
+  const [perspective, setPerspective] = useState('')
+  const [budget, setBudget] = useState(8000)
+
+  // Live generation / diff / search
+  const [busy, setBusy] = useState(false)
+  const [streaming, setStreaming] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [pendingDiff, setPendingDiff] = useState<PendingDiff | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [jumpQuery, setJumpQuery] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null)
+
+  const abortRef = useRef<AbortController | null>(null)
+  const toastTimer = useRef<number | null>(null)
+
+  const showToast = useCallback((msg: string, isError = false) => {
+    setToast({ msg, isError })
+    if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(null), isError ? 4200 : 2600)
+  }, [])
+
+  const applyBook = useCallback((data: BookState) => {
+    setBook(data)
+    setBody(data.body || '')
+    setFacts(data.facts || {})
+    setSavedBody(data.body || '')
+    setSavedFactsJson(JSON.stringify(data.facts || {}))
+    setPendingDiff(null)
+    if (data.theme) {
+      setTheme(data.theme)
+      document.documentElement.setAttribute('data-theme', data.theme)
+    }
+    const ms = data.models || []
+    setSelectedModel((prev) => (prev && ms.includes(prev) ? prev : pickWriteModel(ms)))
+    setWashModel((prev) => (prev && ms.includes(prev) ? prev : pickWashModel(ms)))
+    setTypoModel((prev) => (prev && ms.includes(prev) ? prev : ''))
+  }, [])
+
+  const loadChapter = useCallback(
+    async (n = 0) => {
+      setLoading(true)
+      setLoadError(null)
+      try {
+        const data = await postBook<BookState>({ op: 'load', n })
+        applyBook(data)
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setLoading(false)
+      }
+    },
+    [applyBook],
+  )
+
+  useEffect(() => {
+    loadChapter(0)
+  }, [loadChapter])
+
+  const refreshLocalStatus = useCallback(async (n = 0) => {
+    try {
+      const st = await postBook<LocalStatus>({ op: 'local_status', n })
+      setLocalStatus(st)
+    } catch {
+      // ignore background poll failures
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!book) return
+    refreshLocalStatus(book.number)
+    const timer = window.setInterval(() => refreshLocalStatus(book.number), 15000)
+    return () => window.clearInterval(timer)
+  }, [book?.number, refreshLocalStatus])
+
+  const handleToggleAutoSwap = useCallback((v: boolean) => {
+    setAutoSwap(v)
+    try {
+      window.localStorage.setItem('ai-novel-writer-autoswap', v ? '1' : '0')
+    } catch {
+      // ignore storage errors
+    }
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+  }, [theme])
+
+  const dirty = useMemo(() => {
+    return body !== savedBody || JSON.stringify(facts) !== savedFactsJson
+  }, [body, savedBody, facts, savedFactsJson])
+
+  const wordCount = useMemo(() => countChineseWords(body), [body])
+
+  const handleSave = useCallback(async () => {
+    if (!book || saving) return
+    setSaving(true)
+    try {
+      const updated = await postBook<BookState>({
+        op: 'save',
+        n: book.number,
+        body,
+        facts,
+        revision: book.revision,
+      })
+      applyBook(updated)
+      showToast(`第 ${updated.number} 章已保存（版本 #${updated.revision}）`)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true)
+    } finally {
+      setSaving(false)
+    }
+  }, [book, body, facts, saving, applyBook, showToast])
+
+  // Ctrl+S / Cmd+S global shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        handleSave()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [handleSave])
+
+  function handleSelectChapter(n: number) {
+    if (!book || n === book.number) return
+    if (dirty && !window.confirm(`第 ${book.number} 章还有未保存修改，确定切换到第 ${n} 章吗？`)) {
+      return
+    }
+    loadChapter(n)
+  }
+
+  function handleNewChapter() {
+    if (!book) return
+    const latest = book.chapters.length ? book.chapters[book.chapters.length - 1].n : 0
+    const nextN = latest + 1
+    if (nextN === book.number) {
+      showToast('当前已经是最新一章')
+      return
+    }
+    handleSelectChapter(nextN)
+  }
+
+  async function handleThemeChange(next: ThemeMode) {
+    setTheme(next)
+    if (!book) return
+    try {
+      await postBook({ op: 'theme', n: book.number, theme: next })
+    } catch {
+      // Theme still applies locally even if preference write fails
+    }
+  }
+
+  async function handleExportChapter() {
+    if (!book) return
+    try {
+      const res = await postBook<{ path: string }>({ op: 'export', n: book.number })
+      showToast(`已导出到：${res.path}`)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true)
+    }
+  }
+
+  function getProfileRev(name: string): string | undefined {
+    return book?.profiles.find((p) => p.name === name)?.revision
+  }
+
+  async function handleContinue(instruction: string) {
+    if (!book) return
+    if (!selectedModel) {
+      setModelsOpen(true)
+      showToast('请先添加一个写作模型', true)
+      return
+    }
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    setBusy(true)
+    setStreaming(true)
+    setPendingDiff({
+      kind: 'continue',
+      title: 'AI 续写候选',
+      subtitle: `${selectedModel}${naturalStyle ? ' · 源头防 AI 味' : ''}`,
+      original: '',
+      proposed: '',
+      isSelection: false,
+    })
+    try {
+      let acc = ''
+      await streamWrite(
+        {
+          op: 'write',
+          n: book.number,
+          model: selectedModel,
+          profileRevision: getProfileRev(selectedModel),
+          mode: '续写',
+          body,
+          selection: '',
+          instruction: instruction || '顺着当前场景和人物状态自然推进剧情，保持具体动作与细节。',
+          budget,
+          place: String(facts.地点 || ''),
+          storyline: book.storyline || '主线',
+          perspective,
+          perspectiveRevision: perspective ? book.perspectiveRevision : undefined,
+          naturalStyle,
+          autoSwap,
+        },
+        (chunk) => {
+          acc += chunk
+          setPendingDiff((prev) => (prev ? { ...prev, proposed: acc } : prev))
+        },
+        ctrl.signal,
+      )
+      refreshLocalStatus(book.number)
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') {
+        showToast('已停止生成')
+      } else {
+        setPendingDiff(null)
+        showToast(err instanceof Error ? err.message : String(err), true)
+      }
+    } finally {
+      abortRef.current = null
+      setBusy(false)
+      setStreaming(false)
+    }
+  }
+
+  async function handlePolishSelection(selection: string, start: number) {
+    if (!book) return
+    if (!selectedModel) {
+      setModelsOpen(true)
+      showToast('请先添加一个模型', true)
+      return
+    }
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    setBusy(true)
+    setStreaming(true)
+    setPendingDiff({
+      kind: 'polish',
+      title: `选段润色（${polishMode}）`,
+      subtitle: selectedModel,
+      original: selection,
+      proposed: '',
+      selectionStart: start,
+      selectionEnd: start + selection.length,
+      isSelection: true,
+    })
+    try {
+      let acc = ''
+      await streamWrite(
+        {
+          op: 'write',
+          n: book.number,
+          model: selectedModel,
+          profileRevision: getProfileRev(selectedModel),
+          mode: '润色',
+          polish: polishMode,
+          body,
+          selection,
+          selectionStart: start,
+          instruction: '',
+          budget,
+          place: String(facts.地点 || ''),
+          storyline: book.storyline || '主线',
+          perspective,
+          perspectiveRevision: perspective ? book.perspectiveRevision : undefined,
+          autoSwap,
+        },
+        (chunk) => {
+          acc += chunk
+          setPendingDiff((prev) => (prev ? { ...prev, proposed: acc } : prev))
+        },
+        ctrl.signal,
+      )
+      refreshLocalStatus(book.number)
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') {
+        showToast('已停止润色')
+      } else {
+        setPendingDiff(null)
+        showToast(err instanceof Error ? err.message : String(err), true)
+      }
+    } finally {
+      abortRef.current = null
+      setBusy(false)
+      setStreaming(false)
+    }
+  }
+
+  async function handleHumanize(selection?: string, start?: number) {
+    if (!book) return
+    const targetModel = washModel || selectedModel
+    if (!targetModel) {
+      setModelsOpen(true)
+      showToast('请先添加去 AI 味洗稿模型', true)
+      return
+    }
+    if (!body.trim()) {
+      showToast('请先填写本章正文', true)
+      return
+    }
+    setBusy(true)
+    setShowRight(true)
+    showToast(selection ? '正在对选中段运行去 AI 味洗稿…' : '正在对全章运行去 AI 味洗稿，请稍候…')
+    try {
+      const res = await postBook<{
+        text: string
+        chunks: number
+        typoFixed: boolean
+        selection: boolean
+        original: string
+      }>({
+        op: 'humanize',
+        n: book.number,
+        body,
+        selection: selection || '',
+        selectionStart: selection ? start : undefined,
+        model: targetModel,
+        profileRevision: getProfileRev(targetModel),
+        typoModel: typoModel || '',
+        typoRevision: typoModel ? getProfileRev(typoModel) : undefined,
+        autoSwap,
+      })
+      refreshLocalStatus(book.number)
+      setPendingDiff({
+        kind: 'humanize',
+        title: selection ? '选段去 AI 味洗稿完成' : '全章去 AI 味洗稿完成',
+        subtitle: `${targetModel}${res.typoFixed ? ` + ${typoModel} 校对` : ''} · ${res.chunks} 段`,
+        original: res.original,
+        proposed: res.text,
+        selectionStart: selection ? start : 0,
+        selectionEnd: selection && start !== undefined ? start + selection.length : body.length,
+        isSelection: Boolean(selection),
+      })
+      showToast('洗稿完成，请在上方红绿对照后一键采纳')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function handleAcceptDiff() {
+    if (!pendingDiff) return
+    if (pendingDiff.kind === 'continue') {
+      const trimmed = pendingDiff.proposed.trim()
+      const next = body.trim() ? `${body.replace(/\s+$/, '')}\n\n${trimmed}` : trimmed
+      setBody(next)
+    } else if (
+      pendingDiff.isSelection &&
+      pendingDiff.selectionStart !== undefined &&
+      pendingDiff.selectionEnd !== undefined &&
+      body.slice(pendingDiff.selectionStart, pendingDiff.selectionEnd) === pendingDiff.original
+    ) {
+      const next =
+        body.slice(0, pendingDiff.selectionStart) +
+        pendingDiff.proposed +
+        body.slice(pendingDiff.selectionEnd)
+      setBody(next)
+    } else if (pendingDiff.isSelection) {
+      const idx = body.indexOf(pendingDiff.original)
+      if (idx >= 0) {
+        setBody(body.slice(0, idx) + pendingDiff.proposed + body.slice(idx + pendingDiff.original.length))
+      } else {
+        setBody(pendingDiff.proposed)
+      }
+    } else {
+      setBody(pendingDiff.proposed)
+    }
+    setPendingDiff(null)
+    showToast('已采纳到正文（别忘了按 Ctrl+S 保存版本）')
+  }
+
+  function handleProfilesChanged(nextProfiles: ModelProfile[], nextModels: string[]) {
+    setBook((prev) => (prev ? { ...prev, profiles: nextProfiles, models: nextModels } : prev))
+    setSelectedModel((prev) => (prev && nextModels.includes(prev) ? prev : pickWriteModel(nextModels)))
+    setWashModel((prev) => (prev && nextModels.includes(prev) ? prev : pickWashModel(nextModels)))
+  }
+
+  if (loading && !book) {
+    return (
+      <div className="flex h-full items-center justify-center gap-2 text-sm" style={{ color: 'var(--ink-muted)' }}>
+        <Loader2 className="h-4 w-4 animate-spin" />
+        正在打开创作工作台…
+      </div>
+    )
+  }
+
+  if (loadError || !book) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <p className="text-sm font-medium" style={{ color: 'var(--danger)' }}>
+          加载工作台失败：{loadError || '未知错误'}
+        </p>
+        <button
+          type="button"
+          onClick={() => loadChapter(0)}
+          className="rounded-lg px-4 py-1.5 text-xs font-medium cursor-pointer"
+          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+        >
+          重试
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden" style={{ background: 'var(--bg-app)', color: 'var(--ink)' }}>
+      {/* Slim Top IDE Header */}
+      <header
+        className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-3"
+        style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)' }}
+      >
+        {/* Left: Brand + Panel toggles */}
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => setShowLeft((v) => !v)}
+            className="rounded-lg p-1.5 cursor-pointer transition-colors"
+            style={{
+              background: showLeft ? 'var(--bg-subtle)' : 'transparent',
+              color: showLeft ? 'var(--ink)' : 'var(--ink-muted)',
+            }}
+            title="显示/收起左栏（章节与大纲）"
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+
+          <div className="flex items-center gap-1.5 min-w-0">
+            <BookMarked className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+            <span className="truncate text-sm font-semibold">{book.title}</span>
+          </div>
+        </div>
+
+        {/* Center: Chapter Pill + Word Count + Save State */}
+        <div className="hidden items-center gap-2.5 sm:flex">
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border)' }}
+          >
+            <span>第 {book.number} 章</span>
+            <span style={{ color: 'var(--border-strong)' }}>·</span>
+            <span className="tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+              {wordCount.toLocaleString()} 字
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: dirty ? 'var(--warn)' : 'var(--ink-faint)' }}>
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ background: dirty ? 'var(--warn)' : 'var(--ok)' }}
+            />
+            {dirty ? '未保存' : book.revision ? `已保存 #${book.revision}` : '新章'}
+          </span>
+        </div>
+
+        {/* Right: Theme + Models + Classic + Save */}
+        <div className="flex items-center gap-1.5">
+          {/* 3-way Theme Switcher */}
+          <div
+            className="flex items-center rounded-lg border p-0.5"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border)' }}
+          >
+            {(
+              [
+                { mode: 'day' as ThemeMode, icon: Sun, title: '宣纸日间' },
+                { mode: 'night' as ThemeMode, icon: Moon, title: '深夜暗色' },
+                { mode: 'sage' as ThemeMode, icon: Leaf, title: '护眼豆沙绿' },
+              ]
+            ).map(({ mode, icon: Icon, title }) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => handleThemeChange(mode)}
+                title={title}
+                className="rounded-md p-1 cursor-pointer transition-colors"
+                style={{
+                  background: theme === mode ? 'var(--bg-elevated)' : 'transparent',
+                  color: theme === mode ? 'var(--accent)' : 'var(--ink-faint)',
+                }}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            ))}
+          </div>
+
+          <LocalModelPopover
+            chapterNumber={book.number}
+            status={localStatus}
+            autoSwap={autoSwap}
+            onToggleAutoSwap={handleToggleAutoSwap}
+            onStatusUpdated={(st, nextProfiles, nextModels) => {
+              setLocalStatus(st)
+              if (nextProfiles && nextModels) {
+                handleProfilesChanged(nextProfiles, nextModels)
+              }
+            }}
+            onToast={showToast}
+          />
+
+          <button
+            type="button"
+            onClick={() => setToolboxOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
+            style={{ borderColor: 'var(--border)', background: 'var(--bg-app)', color: 'var(--ink)' }}
+            title="全书数据、记忆库、关系图、体检、素材库、推演审稿与批量导出"
+          >
+            <Database className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            <span className="hidden md:inline">全书数据</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModelsOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
+            style={{ borderColor: 'var(--border)', background: 'var(--bg-app)', color: 'var(--ink)' }}
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">模型</span>
+            <span
+              className="rounded px-1 text-[10px]"
+              style={{
+                background: book.models.length ? 'var(--ok-soft)' : 'var(--warn-soft)',
+                color: book.models.length ? 'var(--ok)' : 'var(--warn)',
+              }}
+            >
+              {book.models.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSave}
+            className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-opacity disabled:opacity-45"
+            style={{
+              background: dirty ? 'var(--accent)' : 'var(--bg-subtle)',
+              color: dirty ? 'var(--accent-ink)' : 'var(--ink)',
+            }}
+            title="保存当前章并归档版本 (Ctrl+S)"
+          >
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            保存
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowRight((v) => !v)}
+            className="rounded-lg p-1.5 cursor-pointer transition-colors"
+            style={{
+              background: showRight ? 'var(--bg-subtle)' : 'transparent',
+              color: showRight ? 'var(--ink)' : 'var(--ink-muted)',
+            }}
+            title="显示/收起右栏（AI 洗稿 / 记忆 / 查错 / 历史）"
+          >
+            <PanelRight className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main 3-Pane Resizable IDE Workspace */}
+      <div className="flex-1 overflow-hidden">
+        <PanelGroup direction="horizontal" autoSaveId="ai-novel-writer-layout-v1">
+          {showLeft && (
+            <>
+              <Panel defaultSize={18} minSize={13} maxSize={32} id="left-sidebar" order={1}>
+                <LeftSidebar
+                  chapters={book.chapters}
+                  volumes={book.volumes}
+                  currentChapter={book.number}
+                  onSelectChapter={handleSelectChapter}
+                  onNewChapter={handleNewChapter}
+                  onExportChapter={handleExportChapter}
+                  models={book.models}
+                  selectedModel={selectedModel}
+                  profileRevision={getProfileRev(selectedModel)}
+                  autoSwap={autoSwap}
+                  onToast={showToast}
+                />
+              </Panel>
+              <PanelResizeHandle className="resize-handle" />
+            </>
+          )}
+
+          <Panel defaultSize={showLeft && showRight ? 56 : 74} minSize={35} id="center-editor" order={2}>
+            <NovelEditor
+              chapterNumber={book.number}
+              body={body}
+              onChangeBody={setBody}
+              models={book.models}
+              selectedModel={selectedModel}
+              onSelectModel={setSelectedModel}
+              naturalStyle={naturalStyle}
+              onToggleNaturalStyle={setNaturalStyle}
+              busy={busy}
+              streaming={streaming}
+              pendingDiff={pendingDiff}
+              onAcceptDiff={handleAcceptDiff}
+              onRejectDiff={() => setPendingDiff(null)}
+              onContinue={handleContinue}
+              onStopStream={() => abortRef.current?.abort()}
+              onPolishSelection={handlePolishSelection}
+              onHumanize={handleHumanize}
+              onSearchSelection={(q) => {
+                setSearchQuery(q)
+                setShowRight(true)
+                setDockTab('history')
+              }}
+              jumpQuery={jumpQuery}
+              onClearJump={() => setJumpQuery(null)}
+            />
+          </Panel>
+
+          {showRight && (
+            <>
+              <PanelResizeHandle className="resize-handle" />
+              <Panel defaultSize={26} minSize={19} maxSize={42} id="right-dock" order={3}>
+                <RightDock
+                  tab={dockTab}
+                  onTabChange={setDockTab}
+                  book={book}
+                  body={body}
+                  facts={facts}
+                  onChangeFacts={setFacts}
+                  models={book.models}
+                  selectedModel={selectedModel}
+                  washModel={washModel}
+                  onSelectWashModel={setWashModel}
+                  typoModel={typoModel}
+                  onSelectTypoModel={setTypoModel}
+                  polishMode={polishMode}
+                  onSelectPolishMode={setPolishMode}
+                  perspective={perspective}
+                  onSelectPerspective={setPerspective}
+                  budget={budget}
+                  onChangeBudget={setBudget}
+                  autoSwap={autoSwap}
+                  busy={busy}
+                  onRunHumanize={() => handleHumanize()}
+                  searchQuery={searchQuery}
+                  onSearchQueryChange={setSearchQuery}
+                  onSelectChapter={handleSelectChapter}
+                  onJumpToText={setJumpQuery}
+                  onBookReload={applyBook}
+                  onToast={showToast}
+                />
+              </Panel>
+            </>
+          )}
+        </PanelGroup>
+      </div>
+
+      {/* Model Settings Modal */}
+      <ModelSettingsModal
+        open={modelsOpen}
+        chapterNumber={book.number}
+        profiles={book.profiles}
+        onClose={() => setModelsOpen(false)}
+        onProfilesChanged={handleProfilesChanged}
+        onToast={showToast}
+      />
+
+      {/* Full-Book Data & Studio Toolbox Modal */}
+      <StudioToolboxModal
+        open={toolboxOpen}
+        book={book}
+        body={body}
+        facts={facts}
+        selectedModel={selectedModel}
+        profileRevision={getProfileRev(selectedModel)}
+        autoSwap={autoSwap}
+        onClose={() => setToolboxOpen(false)}
+        onSelectChapter={handleSelectChapter}
+        onJumpToText={setJumpQuery}
+        onInsertBody={(snippet) =>
+          setBody((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n\n${snippet}` : snippet))
+        }
+        onLoadDraftBody={(nextBody, nextFacts) => {
+          setBody(nextBody)
+          setFacts(nextFacts)
+        }}
+        onReloadChapter={loadChapter}
+        onToast={showToast}
+      />
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className="fixed right-4 bottom-5 z-50 max-w-sm rounded-xl border px-4 py-2.5 text-xs font-medium transition-all"
+          style={{
+            background: toast.isError ? 'var(--danger-soft)' : 'var(--bg-elevated)',
+            borderColor: toast.isError ? 'var(--danger)' : 'var(--border-strong)',
+            color: toast.isError ? 'var(--danger)' : 'var(--ink)',
+            boxShadow: 'var(--shadow-float)',
+          }}
+        >
+          {toast.msg}
+        </div>
+      )}
+    </div>
+  )
+}

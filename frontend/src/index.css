@@ -1,0 +1,190 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="day"] {
+  --bg-app: #f6f4ef;
+  --bg-sidebar: #f1eee7;
+  --bg-paper: #fdfcfa;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #ebe6dc;
+  --bg-hover: #e5dfd3;
+  --border: #e2dcd0;
+  --border-strong: #cfc6b5;
+  --ink: #23201b;
+  --ink-muted: #6c6458;
+  --ink-faint: #968d7e;
+  --accent: #9a4722;
+  --accent-hover: #7f3818;
+  --accent-soft: #f5e6dc;
+  --accent-ink: #ffffff;
+  --ok: #1f7a54;
+  --ok-soft: #e4f4ec;
+  --warn: #b46a10;
+  --warn-soft: #fbf1df;
+  --danger: #b8332a;
+  --danger-soft: #fbe8e6;
+  --shadow-float: 0 10px 30px rgba(35, 32, 27, 0.10), 0 1px 4px rgba(35, 32, 27, 0.06);
+}
+
+[data-theme="night"] {
+  --bg-app: #14161a;
+  --bg-sidebar: #181b20;
+  --bg-paper: #1c2026;
+  --bg-elevated: #232830;
+  --bg-subtle: #262c35;
+  --bg-hover: #2d3440;
+  --border: #2c333f;
+  --border-strong: #3d4656;
+  --ink: #e8e6e1;
+  --ink-muted: #9da4b0;
+  --ink-faint: #6f7785;
+  --accent: #d97745;
+  --accent-hover: #e78a5b;
+  --accent-soft: rgba(217, 119, 69, 0.16);
+  --accent-ink: #14161a;
+  --ok: #4ec48f;
+  --ok-soft: rgba(78, 196, 143, 0.14);
+  --warn: #e6a94e;
+  --warn-soft: rgba(230, 169, 78, 0.15);
+  --danger: #ef6f68;
+  --danger-soft: rgba(239, 111, 104, 0.15);
+  --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+[data-theme="sage"] {
+  --bg-app: #e7efe6;
+  --bg-sidebar: #dfeadf;
+  --bg-paper: #f1f6f0;
+  --bg-elevated: #f8fbf7;
+  --bg-subtle: #d6e4d6;
+  --bg-hover: #cadbca;
+  --border: #c5d6c5;
+  --border-strong: #abc2ac;
+  --ink: #1e2a20;
+  --ink-muted: #526655;
+  --ink-faint: #798f7c;
+  --accent: #276e4f;
+  --accent-hover: #1e593f;
+  --accent-soft: #d7ebe1;
+  --accent-ink: #ffffff;
+  --ok: #1f7a54;
+  --ok-soft: #d8efe2;
+  --warn: #9c6211;
+  --warn-soft: #f5ebd5;
+  --danger: #b23930;
+  --danger-soft: #f4dfdd;
+  --shadow-float: 0 10px 30px rgba(24, 42, 28, 0.10), 0 1px 4px rgba(24, 42, 28, 0.06);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-app);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-faint);
+}
+
+/* Resize handle */
+.resize-handle {
+  width: 5px;
+  background: transparent;
+  position: relative;
+  cursor: col-resize;
+  transition: background 150ms ease;
+}
+.resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--border);
+  transition: background 150ms ease, width 150ms ease, left 150ms ease;
+}
+.resize-handle:hover::after,
+.resize-handle[data-resize-handle-active]::after {
+  background: var(--accent);
+  width: 2px;
+  left: 1.5px;
+}
+
+/* Tiptap Editorial Novel Prose Styling */
+.novel-tiptap {
+  outline: none;
+  font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, serif;
+  font-size: 17.5px;
+  line-height: 2.02;
+  color: var(--ink);
+  letter-spacing: 0.015em;
+  min-height: 62vh;
+  caret-color: var(--accent);
+}
+
+.novel-tiptap p {
+  margin: 0 0 0.95em 0;
+  text-indent: 2em;
+}
+
+.novel-tiptap p:first-child:has(br:only-child),
+.novel-tiptap p.is-editor-empty:first-child {
+  text-indent: 0;
+}
+
+.novel-tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--ink-faint);
+  pointer-events: none;
+  height: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 15px;
+  font-style: normal;
+}
+
+.novel-tiptap ::selection {
+  background: var(--accent-soft);
+}
+
+/* Diff highlights */
+.diff-ins {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-radius: 3px;
+  padding: 0 2px;
+  text-decoration: none;
+}
+
+.diff-del {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-radius: 3px;
+  padding: 0 2px;
+  text-decoration: line-through;
+  opacity: 0.85;
+}

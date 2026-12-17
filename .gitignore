@@ -65,3 +65,6 @@ __pycache__/
 *.pyc
 .venv/
 /dist/
+node_modules/
+*.tsbuildinfo
+
