@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Cpu, Play, Square, RefreshCw, Zap, Loader2, X, Plus, Trash2, Save } from 'lucide-react'
+import { Cpu, Play, Square, RefreshCw, Zap, Loader2, X, Plus, Trash2, Save, Activity } from 'lucide-react'
 import type { LocalSlot, LocalStatus, ModelProfile } from '../types'
 import { postBook } from '../api'
 
@@ -26,13 +26,33 @@ export function LocalModelPopover({
   const [draftJson, setDraftJson] = useState('')
 
   const slots = status?.slots || []
+  const monitor = status?.monitor || null
   const activeSlot = slots.find((s) => s.ready) || null
   const startingSlot = status?.switching
     ? slots.find((s) => s.id === status.startingSlotId) || null
     : null
   const isSwitching = Boolean(busyId || status?.switching)
+  const hasError = Boolean(!isSwitching && !activeSlot && status?.lastError)
   const gpu = status?.gpu || null
   const vramPct = gpu && gpu.totalMiB > 0 ? Math.min(100, Math.round((gpu.usedMiB / gpu.totalMiB) * 100)) : 0
+
+  // 普通 GitHub Release 用户未配置 local_slots.json 时保持顶栏极简隐藏
+  if (!status || (slots.length === 0 && !monitor?.configured)) {
+    return null
+  }
+
+  async function handleOpenMonitor() {
+    try {
+      const res = await postBook<{ url: string; status?: LocalStatus }>({
+        op: 'local_open_monitor',
+        n: chapterNumber,
+      })
+      if (res.status) onStatusUpdated(res.status)
+      onToast(`已打开本机 Monitor：${res.url}`)
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true)
+    }
+  }
 
   async function refresh() {
     try {
@@ -110,9 +130,23 @@ export function LocalModelPopover({
     }
   }
 
+  const ledColor = isSwitching
+    ? '#f59e0b'
+    : activeSlot
+      ? '#22c55e'
+      : hasError
+        ? '#ef4444'
+        : 'var(--ink-faint)'
+
+  const ledShadow = isSwitching
+    ? '0 0 8px rgba(245, 158, 11, 0.75)'
+    : activeSlot
+      ? '0 0 9px rgba(34, 197, 94, 0.85)'
+      : 'none'
+
   return (
-    <div className="relative">
-      {/* Topbar Live GPU & Local Model Pill */}
+    <div className="relative flex items-center gap-1">
+      {/* Topbar Live GPU & Glowing LED Local Model Pill */}
       <button
         type="button"
         onClick={() => {
@@ -121,17 +155,16 @@ export function LocalModelPopover({
         }}
         className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
         style={{
-          borderColor: activeSlot ? 'var(--ok)' : 'var(--border)',
-          background: activeSlot ? 'var(--ok-soft)' : 'var(--bg-app)',
-          color: activeSlot ? 'var(--ok)' : 'var(--ink)',
+          borderColor: activeSlot ? '#22c55e' : isSwitching ? 'var(--warn)' : 'var(--border)',
+          background: activeSlot ? 'var(--ok-soft)' : isSwitching ? 'var(--warn-soft)' : 'var(--bg-app)',
+          color: activeSlot ? 'var(--ok)' : isSwitching ? 'var(--warn)' : 'var(--ink)',
         }}
-        title="本机模型一键启停与 30B/4B 显存热切"
+        title="本机模型状态指示灯与显存热切控制"
       >
-        {isSwitching ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <Cpu className="h-3.5 w-3.5" />
-        )}
+        <span
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${isSwitching ? 'animate-pulse' : ''}`}
+          style={{ background: ledColor, boxShadow: ledShadow }}
+        />
         <span className="max-w-[140px] truncate">
           {isSwitching
             ? startingSlot?.role === 'wash'
@@ -141,9 +174,11 @@ export function LocalModelPopover({
                 : '热切中…'
             : activeSlot
               ? activeSlot.role === 'wash'
-                ? '4B 洗稿就绪'
-                : '30B 写作就绪'
-              : '本机模型'}
+                ? '4B 就绪'
+                : '30B 就绪'
+              : hasError
+                ? '模型异常'
+                : '本机待机'}
         </span>
         {gpu && (
           <span className="hidden text-[10px] opacity-80 xl:inline tabular-nums">
@@ -151,6 +186,24 @@ export function LocalModelPopover({
           </span>
         )}
       </button>
+
+      {/* Direct Monitor Quick-Open Button (only shown when local monitor is configured) */}
+      {monitor?.configured && (
+        <button
+          type="button"
+          onClick={handleOpenMonitor}
+          className="inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium cursor-pointer transition-colors hover:opacity-85"
+          style={{
+            borderColor: monitor.running ? 'var(--border-strong)' : 'var(--border)',
+            background: 'var(--bg-app)',
+            color: 'var(--ink)',
+          }}
+          title={`打开本机 LLM Monitor (${monitor.url})`}
+        >
+          <Activity className="h-3.5 w-3.5" style={{ color: monitor.running ? '#22c55e' : 'var(--ink-muted)' }} />
+          <span className="hidden 2xl:inline">Monitor</span>
+        </button>
+      )}
 
       {open && (
         <>
@@ -297,15 +350,28 @@ export function LocalModelPopover({
                   })
                 )}
 
-                <div className="flex items-center justify-between pt-1">
-                  <button
-                    type="button"
-                    onClick={openEditor}
-                    className="text-[11px] underline cursor-pointer"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    配置本地启动命令
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={openEditor}
+                      className="text-[11px] underline cursor-pointer"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      配置启动命令
+                    </button>
+                    {monitor?.configured && (
+                      <button
+                        type="button"
+                        onClick={handleOpenMonitor}
+                        className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer"
+                        style={{ borderColor: 'var(--border)', background: 'var(--bg-app)', color: 'var(--ink)' }}
+                      >
+                        <Activity className="h-3 w-3" style={{ color: monitor.running ? '#22c55e' : 'var(--accent)' }} />
+                        打开 Monitor
+                      </button>
+                    )}
+                  </div>
                   {activeSlot && (
                     <button
                       type="button"

@@ -105,7 +105,11 @@ export function App() {
 
   const applyBook = useCallback((data: BookState) => {
     setNeedsBookShelf(null)
-    setBook(data)
+    setBook((prev) => ({
+      ...data,
+      models: data.models ?? prev?.models ?? [],
+      profiles: data.profiles ?? prev?.profiles ?? [],
+    }))
     setBody(data.body || '')
     setFacts(data.facts || {})
     setSavedBody(data.body || '')
@@ -119,9 +123,11 @@ export function App() {
       document.documentElement.setAttribute('data-theme', data.theme)
     }
     const ms = data.models || []
-    setSelectedModel((prev) => (prev && ms.includes(prev) ? prev : pickWriteModel(ms)))
-    setWashModel((prev) => (prev && ms.includes(prev) ? prev : pickWashModel(ms)))
-    setTypoModel((prev) => (prev && ms.includes(prev) ? prev : ''))
+    if (ms.length) {
+      setSelectedModel((prev) => (prev && ms.includes(prev) ? prev : pickWriteModel(ms)))
+      setWashModel((prev) => (prev && ms.includes(prev) ? prev : pickWashModel(ms)))
+      setTypoModel((prev) => (prev && ms.includes(prev) ? prev : ''))
+    }
   }, [])
 
   const loadChapter = useCallback(
@@ -214,8 +220,18 @@ export function App() {
           facts: factsToSave,
           revision: book.revision,
         })
-        // Update saved markers & metadata without clobbering user's live typing/cursor
-        setBook((prev) => (prev ? { ...prev, ...updated, body: prev.body } : updated))
+        // Update saved markers & metadata without clobbering user's live typing/cursor or profiles
+        setBook((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...updated,
+                body: prev.body,
+                models: updated.models ?? prev.models ?? [],
+                profiles: updated.profiles ?? prev.profiles ?? [],
+              }
+            : updated,
+        )
         setSavedBody(bodyToSave)
         setSavedFactsJson(JSON.stringify(factsToSave))
         if (!opts?.silent) {

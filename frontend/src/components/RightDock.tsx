@@ -131,7 +131,7 @@ export function RightDock({
     }
     setSuggestLoading(true)
     try {
-      const prof = book.profiles.find((p) => p.name === selectedModel)
+      const prof = (book.profiles || []).find((p) => p.name === selectedModel)
       const res = await postBook<{ rows?: SuggestRow[]; base?: number }>({
         op: 'suggest',
         n: book.number,

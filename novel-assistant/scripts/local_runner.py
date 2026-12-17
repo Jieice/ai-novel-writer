@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 _LOCK = threading.Lock()
 _PROCS: dict[str, subprocess.Popen] = {}
 _LOG_FILES: dict[str, object] = {}
+_MONITOR_PROC: subprocess.Popen | None = None
 _SWITCHING = False
 _STARTING_ID: str | None = None
 _LAST_ERROR = ''
@@ -111,8 +112,74 @@ def save_slots(slots: list[dict]) -> list[dict]:
         })
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({'slots': cleaned}, ensure_ascii=False, indent=2), encoding='utf-8')
+    payload = {'slots': cleaned}
+    existing_monitor = read_monitor()
+    if existing_monitor is not None:
+        payload['monitor'] = existing_monitor
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
     return cleaned
+
+
+def read_monitor() -> dict | None:
+    """读取可选的本机监控面板配置（不硬编码任何路径，由 ~/.ai-novel-writer/local_slots.json 提供）。"""
+    path = config_path()
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8-sig'))
+        if not isinstance(raw, dict):
+            return None
+        mon = raw.get('monitor')
+        if not isinstance(mon, dict):
+            return None
+        url = str(mon.get('url') or '').strip()
+        parts = urlsplit(url)
+        if parts.scheme not in ('http', 'https') or parts.hostname not in ('127.0.0.1', 'localhost', '::1') or not parts.port:
+            return None
+        exe = str(mon.get('executable') or '').strip()
+        args = mon.get('args', [])
+        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+            args = []
+        return {
+            'url': url,
+            'port': parts.port,
+            'executable': exe,
+            'args': args,
+            'cwd': str(mon.get('cwd') or (str(Path(exe).parent) if exe else '')),
+            'autoStart': bool(mon.get('autoStart', True)),
+        }
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def ensure_monitor(timeout: float = 8.0) -> str:
+    """确保监控面板已运行并返回可打开的本机 URL。"""
+    global _MONITOR_PROC
+    mon = read_monitor()
+    if mon is None:
+        raise ValueError('未在本机配置 monitor 监控面板')
+    if _port_open(mon['port']):
+        return mon['url']
+    exe = mon['executable']
+    if not exe or not Path(exe).exists():
+        raise ValueError('监控面板未运行且未找到可执行程序')
+    creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0
+    _MONITOR_PROC = subprocess.Popen(
+        [exe, *mon['args']],
+        cwd=mon['cwd'] if mon['cwd'] and Path(mon['cwd']).is_dir() else None,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=creationflags,
+    )
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if _MONITOR_PROC.poll() is not None:
+            _MONITOR_PROC = None
+            raise ValueError('监控面板进程启动失败')
+        if _port_open(mon['port']):
+            return mon['url']
+        time.sleep(0.2)
+    return mon['url']
 
 
 def _port_open(port: int) -> bool:
@@ -239,6 +306,14 @@ def status() -> dict:
             'managed': managed,
             'installed': Path(s['executable']).exists(),
         })
+    mon = read_monitor()
+    monitor_info = None
+    if mon is not None:
+        monitor_info = {
+            'url': mon['url'],
+            'running': _port_open(mon['port']),
+            'configured': True,
+        }
     return {
         'slots': rows,
         'activeSlotId': active_id,
@@ -246,6 +321,7 @@ def status() -> dict:
         'switching': _SWITCHING,
         'lastError': _LAST_ERROR,
         'gpu': query_gpu(),
+        'monitor': monitor_info,
     }
 
 
@@ -269,7 +345,8 @@ def stop(slot_id: str | None = None) -> dict:
 
 
 def stop_managed():
-    """退出软件时仅停止由本软件启动的本地模型进程，释放显存。"""
+    """退出软件时仅停止由本软件启动的本地模型与监控进程，释放显存。"""
+    global _MONITOR_PROC
     with _LOCK:
         for sid, proc in list(_PROCS.items()):
             if proc.poll() is None:
@@ -288,10 +365,27 @@ def stop_managed():
                     lf.close()
                 except Exception:
                     pass
+        if _MONITOR_PROC is not None:
+            if _MONITOR_PROC.poll() is None:
+                try:
+                    _MONITOR_PROC.terminate()
+                    _MONITOR_PROC.wait(timeout=3)
+                except Exception:
+                    try:
+                        _MONITOR_PROC.kill()
+                    except Exception:
+                        pass
+            _MONITOR_PROC = None
 
 
 def auto_start_default(timeout: int = 120) -> bool:
-    """软件启动时默认拉起主写作模型（若尚无任何本地槽位运行）。"""
+    """软件启动时默认拉起可选监控面板与主写作模型（若尚无任何本地槽位运行）。"""
+    mon = read_monitor()
+    if mon is not None and mon.get('autoStart'):
+        try:
+            ensure_monitor(timeout=6.0)
+        except Exception:
+            pass
     slots = read_slots()
     if not slots:
         return False

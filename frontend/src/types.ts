@@ -148,6 +148,11 @@ export interface LocalStatus {
     totalMiB: number
     freeMiB: number
   } | null
+  monitor?: {
+    url: string
+    running: boolean
+    configured: boolean
+  } | null
   profiles?: ModelProfile[]
   models?: string[]
 }

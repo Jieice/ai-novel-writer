@@ -8,6 +8,7 @@ import subprocess
 import sys
 import sqlite3
 from threading import Event, Lock, Thread, Timer
+import webbrowser
 
 from export import export, export_book
 from review import inspect_chapter, inspect_text
@@ -592,6 +593,10 @@ class Handler(BaseHTTPRequestHandler):
             op = data.get('op')
             if op == 'local_status':
                 return self.reply(local_runner.status())
+            if op == 'local_open_monitor':
+                mon_url = local_runner.ensure_monitor()
+                webbrowser.open(mon_url)
+                return self.reply(dict(ok=True, url=mon_url, status=local_runner.status()))
             if op == 'shelf_list':
                 return self.reply(shelf_payload(self.server))
             if op == 'shelf_switch':
@@ -689,8 +694,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.write_lock.release()
             else:
                 result = dispatch(self.server.root, data, self.server.models)
-                if data.get('op') == 'load':
-                    result['profiles'] = [p.public() for p in self.server.models.values() if isinstance(p, ai.Profile)]
+                if isinstance(result, dict) and ('models' in result or data.get('op') in ('load', 'save', 'restore', 'record')):
+                    result.setdefault(
+                        'profiles',
+                        [p.public() for p in self.server.models.values() if isinstance(p, ai.Profile)],
+                    )
                 self.reply(result)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
             self.reply(dict(error=str(exc)), status=400)
