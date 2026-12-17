@@ -78,7 +78,7 @@ export interface BookState {
 }
 
 export interface PendingDiff {
-  kind: 'continue' | 'polish' | 'humanize'
+  kind: 'continue' | 'polish' | 'humanize' | 'rewrite'
   title: string
   subtitle?: string
   original: string
@@ -86,6 +86,7 @@ export interface PendingDiff {
   selectionStart?: number
   selectionEnd?: number
   isSelection: boolean
+  startedAt?: number
 }
 
 export interface CheckResult {

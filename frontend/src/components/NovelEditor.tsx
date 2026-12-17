@@ -1,8 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useEditor, EditorContent, BubbleMenu } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
-import { Sparkles, Wand2, Search, Send, Square, Feather } from 'lucide-react'
+import {
+  Sparkles,
+  Wand2,
+  Search,
+  Send,
+  Square,
+  Feather,
+  Copy,
+  AlignLeft,
+  RotateCw,
+  Replace,
+  MessageSquareText,
+  X,
+} from 'lucide-react'
 import type { PendingDiff } from '../types'
 import { joinChapterHeading, splitChapterHeading } from '../api'
 import { DiffViewer } from './DiffViewer'
@@ -24,12 +37,14 @@ interface NovelEditorProps {
   onAcceptDiff: () => void
   onRejectDiff: () => void
   onContinue: (instruction: string, targetWords: number) => void
+  onRewriteChapter: (instruction: string, targetWords: number) => void
   onStopStream: () => void
-  onPolishSelection: (selection: string, start: number) => void
+  onPolishSelection: (selection: string, start: number, customInstruction?: string) => void
   onHumanize: (selection?: string, start?: number) => void
   onSearchSelection: (query: string) => void
   jumpQuery: string | null
   onClearJump: () => void
+  onToast: (msg: string, isError?: boolean) => void
 }
 
 function textToDoc(text: string) {
@@ -80,14 +95,23 @@ export function NovelEditor({
   onAcceptDiff,
   onRejectDiff,
   onContinue,
+  onRewriteChapter,
   onStopStream,
   onPolishSelection,
   onHumanize,
   onSearchSelection,
   jumpQuery,
   onClearJump,
+  onToast,
 }: NovelEditorProps) {
   const [prompt, setPrompt] = useState('')
+  const [showCustomEdit, setShowCustomEdit] = useState(false)
+  const [customEditPrompt, setCustomEditPrompt] = useState('')
+  const [showFindBar, setShowFindBar] = useState(false)
+  const [findText, setFindText] = useState('')
+  const [replaceText, setReplaceText] = useState('')
+  const [showRewriteBar, setShowRewriteBar] = useState(false)
+  const [rewritePrompt, setRewritePrompt] = useState('')
   const { title: chapterTitle, content: bodyContent } = splitChapterHeading(body)
   const titleRef = useRef(chapterTitle)
   titleRef.current = chapterTitle
@@ -205,6 +229,85 @@ export function NovelEditor({
     setPrompt('')
   }
 
+  // Ctrl+F shortcut opens in-chapter Find & Replace bar
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        setShowFindBar((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const findMatchCount = useMemo(() => {
+    if (!findText) return 0
+    let count = 0
+    let pos = 0
+    while (true) {
+      const idx = bodyContent.indexOf(findText, pos)
+      if (idx === -1) break
+      count += 1
+      pos = idx + findText.length
+    }
+    return count
+  }, [bodyContent, findText])
+
+  function handleReplaceNext() {
+    if (!findText) return
+    const idx = bodyContent.indexOf(findText)
+    if (idx === -1) {
+      onToast('本章未找到匹配内容', true)
+      return
+    }
+    const nextContent = bodyContent.slice(0, idx) + replaceText + bodyContent.slice(idx + findText.length)
+    onChangeBody(joinChapterHeading(chapterNumber, chapterTitle, nextContent))
+    onToast('已替换 1 处')
+  }
+
+  function handleReplaceAll() {
+    if (!findText || findMatchCount === 0) {
+      onToast('本章未找到匹配内容', true)
+      return
+    }
+    const count = findMatchCount
+    const nextContent = bodyContent.split(findText).join(replaceText)
+    onChangeBody(joinChapterHeading(chapterNumber, chapterTitle, nextContent))
+    onToast(`已全部替换 ${count} 处`)
+  }
+
+  function handleFormatProse() {
+    if (!bodyContent.trim()) return
+    // Normalize straight double quotes to paired Chinese quotes + clean whitespace/blank lines
+    let openQuote = true
+    const quoted = bodyContent.replace(/"/g, () => {
+      const ch = openQuote ? '“' : '”'
+      openQuote = !openQuote
+      return ch
+    })
+    const cleaned = quoted
+      .split(/\n+/)
+      .map((line) => line.replace(/^[　 \t]+|[　 \t]+$/g, ''))
+      .filter((line) => line.length > 0)
+      .join('\n\n')
+    onChangeBody(joinChapterHeading(chapterNumber, chapterTitle, cleaned))
+    onToast('已完成段落与标点一键排版')
+  }
+
+  async function handleCopyChapter() {
+    if (!body.trim()) {
+      onToast('本章还没有正文可复制', true)
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(body)
+      onToast('已复制本章正文到剪贴板')
+    } catch {
+      onToast('复制失败，请手动 Ctrl+A / Ctrl+C', true)
+    }
+  }
+
   return (
     <div
       className="relative flex h-full flex-col overflow-hidden"
@@ -221,85 +324,297 @@ export function NovelEditor({
           }}
         >
           <div
-            className="flex items-center gap-0.5 rounded-lg border p-1"
+            className="flex flex-col gap-1 rounded-lg border p-1"
             style={{
               background: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
               boxShadow: 'var(--shadow-float)',
             }}
           >
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                const sel = getSelectionInBody()
-                if (sel) onPolishSelection(sel.text, sel.start)
-              }}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors hover:opacity-85 disabled:opacity-45"
-              style={{ color: 'var(--ink)', background: 'transparent' }}
-            >
-              <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-              润色
-            </button>
-            <div className="h-3.5 w-px" style={{ background: 'var(--border)' }} />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                const sel = getSelectionInBody()
-                if (sel) onHumanize(sel.text, sel.start)
-              }}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors hover:opacity-85 disabled:opacity-45"
-              style={{ color: 'var(--ink)', background: 'transparent' }}
-            >
-              <Wand2 className="h-3.5 w-3.5" style={{ color: 'var(--ok)' }} />
-              去 AI 洗这段
-            </button>
-            <div className="h-3.5 w-px" style={{ background: 'var(--border)' }} />
-            <button
-              type="button"
-              onClick={() => {
-                const sel = getSelectionInBody()
-                if (sel) onSearchSelection(sel.text.slice(0, 20))
-              }}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs cursor-pointer transition-colors hover:opacity-85"
-              style={{ color: 'var(--ink-muted)', background: 'transparent' }}
-            >
-              <Search className="h-3.5 w-3.5" />
-              查前文
-            </button>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const sel = getSelectionInBody()
+                  if (sel) onPolishSelection(sel.text, sel.start)
+                }}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium cursor-pointer transition-colors hover:opacity-85 disabled:opacity-45"
+                style={{ color: 'var(--ink)', background: 'transparent' }}
+              >
+                <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                润色
+              </button>
+              <div className="h-3.5 w-px" style={{ background: 'var(--border)' }} />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowCustomEdit((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium cursor-pointer transition-colors hover:opacity-85 disabled:opacity-45"
+                style={{
+                  color: showCustomEdit ? 'var(--accent)' : 'var(--ink)',
+                  background: showCustomEdit ? 'var(--accent-soft)' : 'transparent',
+                }}
+                title="输入自由指令局部重写选中段"
+              >
+                <MessageSquareText className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                改写
+              </button>
+              <div className="h-3.5 w-px" style={{ background: 'var(--border)' }} />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const sel = getSelectionInBody()
+                  if (sel) onHumanize(sel.text, sel.start)
+                }}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium cursor-pointer transition-colors hover:opacity-85 disabled:opacity-45"
+                style={{ color: 'var(--ink)', background: 'transparent' }}
+              >
+                <Wand2 className="h-3.5 w-3.5" style={{ color: 'var(--ok)' }} />
+                去 AI 洗这段
+              </button>
+              <div className="h-3.5 w-px" style={{ background: 'var(--border)' }} />
+              <button
+                type="button"
+                onClick={() => {
+                  const sel = getSelectionInBody()
+                  if (sel) onSearchSelection(sel.text.slice(0, 20))
+                }}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs cursor-pointer transition-colors hover:opacity-85"
+                style={{ color: 'var(--ink-muted)', background: 'transparent' }}
+              >
+                <Search className="h-3.5 w-3.5" />
+                查前文
+              </button>
+            </div>
+            {showCustomEdit && (
+              <div className="flex items-center gap-1 border-t pt-1" style={{ borderColor: 'var(--border)' }}>
+                <input
+                  type="text"
+                  value={customEditPrompt}
+                  onChange={(e) => setCustomEditPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      const sel = getSelectionInBody()
+                      if (sel && customEditPrompt.trim()) {
+                        onPolishSelection(sel.text, sel.start, customEditPrompt.trim())
+                        setCustomEditPrompt('')
+                        setShowCustomEdit(false)
+                      }
+                    }
+                  }}
+                  placeholder="输入局部改写要求（如：加压迫感、改短句对白）…"
+                  className="w-60 rounded border px-2 py-1 text-xs outline-none"
+                  style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  disabled={busy || !customEditPrompt.trim()}
+                  onClick={() => {
+                    const sel = getSelectionInBody()
+                    if (sel && customEditPrompt.trim()) {
+                      onPolishSelection(sel.text, sel.start, customEditPrompt.trim())
+                      setCustomEditPrompt('')
+                      setShowCustomEdit(false)
+                    }
+                  }}
+                  className="rounded px-2 py-1 text-xs font-semibold cursor-pointer disabled:opacity-40"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                >
+                  执行
+                </button>
+              </div>
+            )}
           </div>
         </BubbleMenu>
       )}
 
       {/* Scrollable Editorial Paper Canvas */}
       <div ref={scrollAreaRef} className="flex-1 overflow-y-auto px-6 pt-8 pb-28 sm:px-10">
-        <div className="mx-auto mb-5 flex max-w-[740px] items-baseline gap-3 border-b pb-3" style={{ borderColor: 'var(--border)' }}>
-          <h2
-            className="shrink-0 text-xl font-semibold tracking-wide"
-            style={{
-              fontFamily: '"Songti SC", "Noto Serif SC", "STSong", Georgia, serif',
-              color: 'var(--ink)',
-            }}
-          >
-            第 {chapterNumber} 章
-          </h2>
-          <input
-            type="text"
-            value={chapterTitle}
-            onChange={(e) => {
-              const nextTitle = e.target.value
-              onChangeBody(joinChapterHeading(chapterNumber, nextTitle, bodyContent))
-            }}
-            placeholder="输入章节名（新章留空时 AI 续写自动起名）"
-            aria-label="章节名称"
-            className="min-w-0 flex-1 bg-transparent text-lg font-medium outline-none"
-            style={{
-              fontFamily: '"Songti SC", "Noto Serif SC", "STSong", Georgia, serif',
-              color: 'var(--ink)',
-            }}
-          />
+        <div className="mx-auto mb-3 flex max-w-[740px] flex-wrap items-baseline justify-between gap-3 border-b pb-3" style={{ borderColor: 'var(--border)' }}>
+          <div className="flex min-w-0 flex-1 items-baseline gap-3">
+            <h2
+              className="shrink-0 text-xl font-semibold tracking-wide"
+              style={{
+                fontFamily: '"Songti SC", "Noto Serif SC", "STSong", Georgia, serif',
+                color: 'var(--ink)',
+              }}
+            >
+              第 {chapterNumber} 章
+            </h2>
+            <input
+              type="text"
+              value={chapterTitle}
+              onChange={(e) => {
+                const nextTitle = e.target.value
+                onChangeBody(joinChapterHeading(chapterNumber, nextTitle, bodyContent))
+              }}
+              placeholder="输入章节名（新章留空时 AI 续写自动起名）"
+              aria-label="章节名称"
+              className="min-w-0 flex-1 bg-transparent text-lg font-medium outline-none"
+              style={{
+                fontFamily: '"Songti SC", "Noto Serif SC", "STSong", Georgia, serif',
+                color: 'var(--ink)',
+              }}
+            />
+          </div>
+
+          {/* Compact Chapter Utility Bar */}
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowFindBar((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] cursor-pointer transition-colors hover:opacity-85"
+              style={{
+                background: showFindBar ? 'var(--accent-soft)' : 'transparent',
+                color: showFindBar ? 'var(--accent)' : 'var(--ink-muted)',
+              }}
+              title="本章查找与替换 (Ctrl+F)"
+            >
+              <Replace className="h-3.5 w-3.5" />
+              查找替换
+            </button>
+            <button
+              type="button"
+              onClick={handleFormatProse}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] cursor-pointer transition-colors hover:opacity-85"
+              style={{ color: 'var(--ink-muted)' }}
+              title="规范引号与段落空行"
+            >
+              <AlignLeft className="h-3.5 w-3.5" />
+              排版
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyChapter}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] cursor-pointer transition-colors hover:opacity-85"
+              style={{ color: 'var(--ink-muted)' }}
+              title="一键复制本章全文"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              复制
+            </button>
+            <button
+              type="button"
+              disabled={busy || !bodyContent.trim()}
+              onClick={() => setShowRewriteBar((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors hover:opacity-85 disabled:opacity-35"
+              style={{
+                background: showRewriteBar ? 'var(--accent-soft)' : 'transparent',
+                color: showRewriteBar ? 'var(--accent)' : 'var(--ink-muted)',
+              }}
+              title="结合前文记忆与修改要求整章推翻重写"
+            >
+              <RotateCw className="h-3.5 w-3.5" />
+              整章重写
+            </button>
+          </div>
         </div>
+
+        {/* Inline Find & Replace Bar */}
+        {showFindBar && (
+          <div
+            className="mx-auto mb-4 flex max-w-[740px] flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs"
+            style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)' }}
+          >
+            <input
+              type="text"
+              value={findText}
+              onChange={(e) => setFindText(e.target.value)}
+              placeholder="查找内容…"
+              className="w-36 rounded-md border px-2 py-1 text-xs outline-none"
+              style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+              autoFocus
+            />
+            <input
+              type="text"
+              value={replaceText}
+              onChange={(e) => setReplaceText(e.target.value)}
+              placeholder="替换为…"
+              className="w-36 rounded-md border px-2 py-1 text-xs outline-none"
+              style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+            />
+            <span className="text-[11px] tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+              {findText ? `命中 ${findMatchCount} 处` : ''}
+            </span>
+            <button
+              type="button"
+              disabled={!findText || findMatchCount === 0}
+              onClick={handleReplaceNext}
+              className="rounded-md border px-2 py-1 text-[11px] cursor-pointer disabled:opacity-40"
+              style={{ borderColor: 'var(--border)', background: 'var(--bg-app)' }}
+            >
+              替换 1 处
+            </button>
+            <button
+              type="button"
+              disabled={!findText || findMatchCount === 0}
+              onClick={handleReplaceAll}
+              className="rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+              style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+            >
+              全部替换
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFindBar(false)}
+              className="ml-auto p-1 cursor-pointer"
+              style={{ color: 'var(--ink-faint)' }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Inline Full-Chapter Rewrite Bar */}
+        {showRewriteBar && (
+          <div
+            className="mx-auto mb-4 flex max-w-[740px] flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs"
+            style={{ background: 'var(--bg-elevated)', borderColor: 'var(--accent)' }}
+          >
+            <input
+              type="text"
+              value={rewritePrompt}
+              onChange={(e) => setRewritePrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  onRewriteChapter(rewritePrompt.trim(), targetWords)
+                  setRewritePrompt('')
+                  setShowRewriteBar(false)
+                }
+              }}
+              placeholder="输入整章重写方向（如：冲突提前、删去水字数、加快节奏，留空按记忆自然重写）…"
+              className="min-w-[240px] flex-1 rounded-md border px-2.5 py-1 text-xs outline-none"
+              style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+              autoFocus
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                onRewriteChapter(rewritePrompt.trim(), targetWords)
+                setRewritePrompt('')
+                setShowRewriteBar(false)
+              }}
+              className="rounded-md px-3 py-1 text-xs font-semibold cursor-pointer disabled:opacity-40"
+              style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+            >
+              开始重写（约{targetWords}字）
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRewriteBar(false)}
+              className="p-1 cursor-pointer"
+              style={{ color: 'var(--ink-faint)' }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Inline Diff Review Card */}
         {pendingDiff && (

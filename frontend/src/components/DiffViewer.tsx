@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { diffChars } from 'diff'
 import { Check, X, Eye, GitCompareArrows } from 'lucide-react'
 import type { PendingDiff } from '../types'
@@ -15,13 +15,31 @@ export function DiffViewer({ pending, streaming, onAccept, onReject }: DiffViewe
   const [viewMode, setViewMode] = useState<'diff' | 'clean'>(
     pending.kind === 'continue' ? 'clean' : 'diff',
   )
+  const [now, setNow] = useState(() => Date.now())
+  const contentBoxRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!streaming) return
+    const timer = window.setInterval(() => setNow(Date.now()), 300)
+    return () => window.clearInterval(timer)
+  }, [streaming])
+
+  // Smooth auto-scroll during live typewriter streaming
+  useEffect(() => {
+    if (streaming && contentBoxRef.current) {
+      contentBoxRef.current.scrollTop = contentBoxRef.current.scrollHeight
+    }
+  }, [streaming, pending.proposed])
 
   const parts = useMemo(() => {
-    if (pending.kind === 'continue' || viewMode === 'clean') return []
+    if (streaming || pending.kind === 'continue' || viewMode === 'clean') return []
     return diffChars(pending.original, pending.proposed)
-  }, [pending.kind, pending.original, pending.proposed, viewMode])
+  }, [streaming, pending.kind, pending.original, pending.proposed, viewMode])
 
-  const wordDelta = countChineseWords(pending.proposed) - (pending.kind === 'continue' ? 0 : countChineseWords(pending.original))
+  const proposedWords = countChineseWords(pending.proposed)
+  const wordDelta = proposedWords - (pending.kind === 'continue' ? 0 : countChineseWords(pending.original))
+  const elapsedSec = pending.startedAt ? Math.max(0.2, (now - pending.startedAt) / 1000) : 0
+  const liveSpeed = streaming && proposedWords > 0 && elapsedSec > 0 ? (proposedWords / elapsedSec).toFixed(1) : null
 
   return (
     <div
@@ -38,7 +56,7 @@ export function DiffViewer({ pending, streaming, onAccept, onReject }: DiffViewe
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className="inline-flex h-2 w-2 shrink-0 rounded-full"
+            className={`inline-flex h-2 w-2 shrink-0 rounded-full ${streaming ? 'animate-pulse' : ''}`}
             style={{ background: streaming ? 'var(--warn)' : 'var(--accent)' }}
           />
           <span className="text-sm font-semibold truncate">{pending.title}</span>
@@ -47,20 +65,25 @@ export function DiffViewer({ pending, streaming, onAccept, onReject }: DiffViewe
               · {pending.subtitle}
             </span>
           )}
-          {!streaming && (
-            <span
-              className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-              style={{ background: 'var(--bg-subtle)', color: 'var(--ink-muted)' }}
-            >
-              {pending.kind === 'continue'
-                ? `+${countChineseWords(pending.proposed)} 字`
+          <span
+            className="rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums"
+            style={{
+              background: streaming ? 'var(--warn-soft)' : 'var(--bg-subtle)',
+              color: streaming ? 'var(--warn)' : 'var(--ink-muted)',
+            }}
+          >
+            {streaming
+              ? proposedWords > 0
+                ? `${proposedWords} 字${liveSpeed ? ` · ${liveSpeed} 字/秒` : ''}`
+                : '思考中…'
+              : pending.kind === 'continue'
+                ? `+${proposedWords} 字`
                 : `${wordDelta >= 0 ? '+' : ''}${wordDelta} 字`}
-            </span>
-          )}
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5">
-          {pending.kind !== 'continue' && (
+          {!streaming && pending.kind !== 'continue' && (
             <button
               type="button"
               onClick={() => setViewMode((v) => (v === 'diff' ? 'clean' : 'diff'))}
@@ -110,17 +133,26 @@ export function DiffViewer({ pending, streaming, onAccept, onReject }: DiffViewe
       </div>
 
       <div
-        className="max-h-72 overflow-y-auto px-5 py-4 text-[15.5px] leading-[1.9] whitespace-pre-wrap"
+        ref={contentBoxRef}
+        className="max-h-80 overflow-y-auto px-5 py-4 text-[15.5px] leading-[1.9] whitespace-pre-wrap"
         style={{
           fontFamily: '"Songti SC", "Noto Serif SC", "STSong", Georgia, serif',
         }}
       >
         {streaming && !pending.proposed ? (
           <span className="text-sm font-sans" style={{ color: 'var(--ink-muted)' }}>
-            模型正在生成中…
+            模型正在连接并构思正文（支持实时逐字输出）…
           </span>
-        ) : pending.kind === 'continue' || viewMode === 'clean' ? (
-          <span>{pending.proposed}</span>
+        ) : streaming || pending.kind === 'continue' || viewMode === 'clean' ? (
+          <span>
+            {pending.proposed}
+            {streaming && (
+              <span
+                className="ml-0.5 inline-block h-4 w-1.5 animate-pulse align-middle"
+                style={{ background: 'var(--accent)' }}
+              />
+            )}
+          </span>
         ) : (
           parts.map((part, i) => {
             if (part.added) {

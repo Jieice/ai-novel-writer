@@ -4,10 +4,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import sqlite3
 from threading import Event, Lock, Thread, Timer
+import time
 import webbrowser
 
 from export import export, export_book
@@ -77,7 +80,7 @@ def prepare_write(root, data, models):
     if not isinstance(model, str) or model not in models:
         raise ValueError('请选择已配置的模型')
     mode = data.get('mode')
-    if mode not in ('续写', '润色'):
+    if mode not in ('续写', '润色', '重写'):
         raise ValueError('写作模式无效')
     body = data.get('body', '')
     selection = data.get('selection', '')
@@ -86,8 +89,8 @@ def prepare_write(root, data, models):
         raise ValueError('正文、选段和要求必须是文本')
     if mode == '润色' and (not selection.strip() or selection not in body):
         raise ValueError('请先在正文中选中要润色的文字')
-    if mode == '续写' and selection:
-        raise ValueError('续写模式不接受选段')
+    if mode in ('续写', '重写') and selection:
+        raise ValueError('该写作模式不接受选段')
     budget = data.get('budget', recall.DEFAULT)
     place = data.get('place', '')
     if type(budget) is not int or budget <= 0 or not isinstance(place, str):
@@ -120,8 +123,13 @@ def prepare_write(root, data, models):
                             budget=budget)
     if 'memoryHash' in data and data['memoryHash'] != recall.digest(context):
         raise ValueError('写前记忆已变化，请重新预览后再生成')
-    task = ('仅润色选段，保持原意、人物视角与情节事实，只输出润色后的文字。'
-            if mode == '润色' else '基于正文续写本章，只输出新增正文，不重复已有正文，也不提前引用后文信息。')
+    task = (
+        '仅润色选段，保持原意、人物视角与情节事实，只输出润色后的文字。'
+        if mode == '润色'
+        else '重写本章完整正文，结合写前记忆与作者要求推翻重来，只输出重写后的章节标题和正文。'
+        if mode == '重写'
+        else '基于正文续写本章，只输出新增正文，不重复已有正文，也不提前引用后文信息。'
+    )
     packet = dict(章号=n, 模式=mode, 任务=task, 写前记忆=context, 选段=selection,
                   正文=body, 要求=instruction)
     if mode == '润色':
@@ -143,18 +151,19 @@ def prepare_write(root, data, models):
                            data.get('calendar'), storyline)
     if style:
         packet['要求'] = (style + '\n' + instruction).strip()
-    if data.get('naturalStyle') is True and mode == '续写':
+    if data.get('naturalStyle') is True and mode in ('续写', '重写'):
         packet['要求'] = (humanize.NATURAL_PROSE_RULE + '\n' + packet['要求']).strip()
-    if mode == '续写':
+    if mode in ('续写', '重写'):
         target_words = data.get('targetWords')
         if type(target_words) is int and 300 <= target_words <= 6000:
             floor_words = max(300, int(target_words * 0.75))
+            action_label = '本次重写' if mode == '重写' else '本次续写'
             packet['要求'] = (
-                f'本次续写目标篇幅约 {target_words} 字（请至少写足 {floor_words} 字），'
+                f'{action_label}目标篇幅约 {target_words} 字（请至少写足 {floor_words} 字），'
                 '充分展开具体动作、对白、感官细节与情节推进，写出完整场景，不要寥寥几百字草草收尾。\n'
                 + packet['要求']
             ).strip()
-        if data.get('needTitle') is True:
+        if mode == '续写' and data.get('needTitle') is True:
             packet['需要标题'] = True
             packet['要求'] = (
                 f'本章尚未命名，请先在第一行写简短章节标题（格式：第{n}章 章名，例如：第{n}章 雨夜来客，不要加 # 号），空一行后再写正文。\n'
@@ -217,11 +226,95 @@ def load(root, n):
                 facts=json.loads(row['facts']) if row else {}, **report)
 
 
+def _delete_chapter(root, n, models):
+    with m.database(root) as db:
+        row = db.execute('SELECT n FROM current WHERE n=?', (n,)).fetchone()
+        if not row:
+            raise ValueError(f'第 {n} 章不存在或尚未保存')
+        trash = root / '.novel' / 'trash'
+        trash.mkdir(parents=True, exist_ok=True)
+        stamp = int(time.time())
+        folder = root / '正文卷'
+        for candidate in list(folder.glob(f'第{n}章*')):
+            if candidate.is_file():
+                shutil.move(str(candidate), str(trash / f'{candidate.stem}_{stamp}{candidate.suffix}'))
+        db.execute('DELETE FROM versions WHERE n=?', (n,))
+        report = m.overview(db)
+        m.publish_memory(root, db, report)
+        remaining = [r['n'] for r in db.execute('SELECT n FROM current ORDER BY n')]
+    next_n = max((c for c in remaining if c < n), default=(remaining[0] if remaining else 1))
+    result = load(root, next_n)
+    with lexicon.storage() as db:
+        pref = db.execute("SELECT value FROM preferences WHERE name='theme'").fetchone()
+        result['theme'] = pref[0] if pref else 'day'
+        result['team'] = team.read(db, root)
+    result['models'] = sorted((models or {}).keys())
+    return result
+
+
+_CH_SPLIT_RE = re.compile(
+    r'^(?:#+\s*)?(?:第\s*[0-9一二三四五六七八九十百千万零两]+\s*章[^\n]*)$',
+    re.MULTILINE,
+)
+
+
+def _import_txt(root, data, models):
+    raw = data.get('text', '')
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError('导入文本不能为空')
+    text = raw.replace('\r\n', '\n').replace('\r', '\n').strip()
+    matches = list(_CH_SPLIT_RE.finditer(text))
+    chunks = []
+    if len(matches) >= 1:
+        preamble = text[:matches[0].start()].strip()
+        if len(preamble) >= 80:
+            chunks.append(preamble)
+        for idx, match in enumerate(matches):
+            start = match.start()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+            part = text[start:end].strip()
+            if part:
+                chunks.append(part)
+    else:
+        chunks = [text]
+    if len(chunks) > 500:
+        raise ValueError('单次最多导入 500 章，请分批导入')
+
+    with m.database(root) as db:
+        latest = db.execute('SELECT coalesce(max(n),0) FROM current').fetchone()[0]
+    first_n = latest + 1
+    for offset, part in enumerate(chunks):
+        m.save(root, first_n + offset, {}, body=part, revision=0)
+    shelf.remember(root, refresh=True)
+    result = load(root, first_n)
+    with lexicon.storage() as db:
+        pref = db.execute("SELECT value FROM preferences WHERE name='theme'").fetchone()
+        result['theme'] = pref[0] if pref else 'day'
+        result['team'] = team.read(db, root)
+    result['models'] = sorted((models or {}).keys())
+    return dict(imported=len(chunks), firstChapter=first_n, book=result)
+
+
+def _read_all_chapters(root):
+    with m.database(root) as db:
+        rows = [
+            dict(n=r['n'], body=r['body'])
+            for r in db.execute('SELECT n,body FROM current ORDER BY n')
+        ]
+    return dict(title=root.name, chapters=rows)
+
+
 def dispatch(root, data, models=None):
     op = data['op']
     n = data.get('n', 0)
-    if type(n) is not int or not (0 <= n <= 2**63-1) or (not n and op != 'load'):
+    if type(n) is not int or not (0 <= n <= 2**63-1) or (not n and op not in ('load', 'import_txt', 'read_all')):
         raise ValueError('章号无效')
+    if op == 'delete_chapter':
+        return _delete_chapter(root, n, models)
+    if op == 'import_txt':
+        return _import_txt(root, data, models)
+    if op == 'read_all':
+        return _read_all_chapters(root)
     if op == 'load':
         result = load(root, n)
         with lexicon.storage() as db:
@@ -686,6 +779,9 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError('模型配置已变化，请重新打开模型设置')
                         if data.get('autoSwap') is True:
                             local_runner.ensure_for_url(command.url)
+                        if data.get('stream') is True:
+                            self.stream_profile_write(command, packet)
+                            return
                         text = ai.complete(command, packet, self.server.write_timeout)
                         return self.reply(json.dumps(dict(text=text, done=True)).encode() + b'\n',
                                           'application/x-ndjson')
@@ -694,14 +790,39 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.write_lock.release()
             else:
                 result = dispatch(self.server.root, data, self.server.models)
-                if isinstance(result, dict) and ('models' in result or data.get('op') in ('load', 'save', 'restore', 'record')):
-                    result.setdefault(
-                        'profiles',
-                        [p.public() for p in self.server.models.values() if isinstance(p, ai.Profile)],
-                    )
+                if isinstance(result, dict):
+                    if 'models' in result or data.get('op') in ('load', 'save', 'restore', 'record', 'delete_chapter'):
+                        result.setdefault(
+                            'profiles',
+                            [p.public() for p in self.server.models.values() if isinstance(p, ai.Profile)],
+                        )
+                    if isinstance(result.get('book'), dict):
+                        result['book'].setdefault(
+                            'profiles',
+                            [p.public() for p in self.server.models.values() if isinstance(p, ai.Profile)],
+                        )
                 self.reply(result)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
             self.reply(dict(error=str(exc)), status=400)
+
+    def stream_profile_write(self, profile, packet):
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; object-src 'none'")
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        try:
+            for chunk in ai.stream_complete(profile, packet, self.server.write_timeout):
+                self.write_event(dict(text=chunk))
+            self.write_event(dict(done=True))
+        except ValueError as exc:
+            try:
+                self.write_event(dict(error=str(exc), done=True))
+            except OSError:
+                pass
+        except ConnectionError:
+            self.close_connection = True
 
     def stream_write(self, command, packet):
         self.send_response(200)

@@ -81,6 +81,61 @@ def store_profile(name, item):
                        (name, item.url, item.model, item.temperature, item.tokens, item.needs_key))
 
 
+def _build_messages(packet):
+    if packet is None:
+        return [dict(role='user', content='请只回复 OK。')]
+    if packet['模式'] in ('协作审稿', '剧情推演', '人物模拟', '规则推演', '记忆压缩'):
+        return [dict(role='system', content=packet['指令']),
+                dict(role='user', content=json.dumps(packet['材料'], ensure_ascii=False))]
+    if packet['模式'] == '大纲规划':
+        return [dict(role='system', content=packet['指令']),
+                dict(role='user', content=json.dumps(packet['规划'], ensure_ascii=False))]
+    if packet['模式'] == '提取记忆':
+        payload = {key: packet[key] for key in ('章号', '章前', '正文')}
+        return [dict(role='system', content=packet['指令']),
+                dict(role='user', content=json.dumps(payload, ensure_ascii=False))]
+    if packet['模式'] == '去AI味洗稿':
+        return [dict(role='system', content=packet['指令']),
+                dict(role='user', content=packet['正文'])]
+    if packet['模式'] == '错字校对':
+        return [dict(role='system', content=packet['指令']),
+                dict(role='user', content=packet['洗稿'])]
+    need_title = bool(packet.get('需要标题'))
+    has_body = bool(str(packet.get('正文') or '').strip())
+    if packet['模式'] == '重写':
+        instruction = (
+            f"请结合写前记忆、原稿关键剧情与作者修改要求，彻底重写第{packet['章号']}章完整正文。"
+            f"第一行输出简短章节标题（格式：第{packet['章号']}章 章名，不加 #），空一行后直接输出重写后的完整正文，不要输出解释或点评。"
+        )
+        prompt = '\n'.join(['写前记忆（仅供参考）', json.dumps(packet['写前记忆'], ensure_ascii=False),
+                            f"第{packet['章号']}章原稿（供重写参考）", packet['正文'],
+                            instruction, '作者重写要求', packet['要求']])
+        return [
+            dict(role='system', content='你是中文小说作家。请按要求重写整章：第一行写章节标题（格式：第N章 章名，不加 #），空一行后只返回完整小说正文，不输出分析或任务记录。'),
+            dict(role='user', content=prompt),
+        ]
+    if packet['模式'] == '续写':
+        if has_body:
+            instruction = '接着正文最后一句往下写，写出下一步发生的新事件。第一句必须是新句子。只输出新增段落。'
+        elif need_title:
+            instruction = f"从头写出第{packet['章号']}章的章节标题与完整正文。第一行写「第{packet['章号']}章 简短章名」，空一行后直接进入具体场景与人物动作。"
+        else:
+            instruction = '从头写出本章正文，直接进入具体场景与人物动作，不重复前章已有段落。'
+    else:
+        instruction = '只改写选段，不续写，不增加情节，只返回改写后的选段。'
+    if packet['模式'] == '润色' and '选段起点' in packet:
+        instruction += f"选段从正文第{packet['选段起点'] + 1}个字符开始，结合该处上下文。"
+    prompt = '\n'.join(['写前记忆（仅供参考）', json.dumps(packet['写前记忆'], ensure_ascii=False),
+                        f"第{packet['章号']}章正文", packet['正文'], '选段', packet['选段'],
+                        instruction, '作者要求（优先遵守指定的篇幅、格式和语气）', packet['要求']])
+    system_msg = (
+        '你是中文小说作家。第一行输出简短章节标题（格式：第N章 简短章名，不加 #），空一行后只返回小说正文，不输出分析或任务记录。'
+        if need_title
+        else '你是中文小说编辑。只返回小说正文，不输出分析、标题或任务记录。'
+    )
+    return [dict(role='system', content=system_msg), dict(role='user', content=prompt)]
+
+
 def complete(item, packet, timeout, *, usage=None, extra=None):
     if item.needs_key and not item.key:
         raise ValueError('请先在模型设置中重新填写密钥并保存')
@@ -91,48 +146,7 @@ def complete(item, packet, timeout, *, usage=None, extra=None):
     headers = {'Content-Type': 'application/json'}
     if item.key:
         headers['Authorization'] = 'Bearer ' + item.key
-    if packet is None:
-        messages = [dict(role='user', content='请只回复 OK。')]
-    elif packet['模式'] in ('协作审稿', '剧情推演', '人物模拟', '规则推演', '记忆压缩'):
-        messages = [dict(role='system', content=packet['指令']),
-                    dict(role='user', content=json.dumps(packet['材料'], ensure_ascii=False))]
-    elif packet['模式'] == '大纲规划':
-        messages = [dict(role='system', content=packet['指令']),
-                    dict(role='user', content=json.dumps(packet['规划'], ensure_ascii=False))]
-    elif packet['模式'] == '提取记忆':
-        payload = {key: packet[key] for key in ('章号', '章前', '正文')}
-        messages = [dict(role='system', content=packet['指令']),
-                    dict(role='user', content=json.dumps(payload, ensure_ascii=False))]
-    elif packet['模式'] == '去AI味洗稿':
-        messages = [dict(role='system', content=packet['指令']),
-                    dict(role='user', content=packet['正文'])]
-    elif packet['模式'] == '错字校对':
-        messages = [dict(role='system', content=packet['指令']),
-                    dict(role='user', content=packet['洗稿'])]
-    else:
-        need_title = bool(packet.get('需要标题'))
-        has_body = bool(str(packet.get('正文') or '').strip())
-        if packet['模式'] == '续写':
-            if has_body:
-                instruction = '接着正文最后一句往下写，写出下一步发生的新事件。第一句必须是新句子。只输出新增段落。'
-            elif need_title:
-                instruction = f"从头写出第{packet['章号']}章的章节标题与完整正文。第一行写「第{packet['章号']}章 简短章名」，空一行后直接进入具体场景与人物动作。"
-            else:
-                instruction = '从头写出本章正文，直接进入具体场景与人物动作，不重复前章已有段落。'
-        else:
-            instruction = '只改写选段，不续写，不增加情节，只返回改写后的选段。'
-        if packet['模式'] == '润色' and '选段起点' in packet:
-            instruction += f"选段从正文第{packet['选段起点'] + 1}个字符开始，结合该处上下文。"
-        prompt = '\n'.join(['写前记忆（仅供参考）', json.dumps(packet['写前记忆'], ensure_ascii=False),
-                            f"第{packet['章号']}章正文", packet['正文'], '选段', packet['选段'],
-                            instruction, '作者要求（优先遵守指定的篇幅、格式和语气）', packet['要求']])
-        system_msg = (
-            '你是中文小说作家。第一行输出简短章节标题（格式：第N章 简短章名，不加 #），空一行后只返回小说正文，不输出分析或任务记录。'
-            if need_title
-            else '你是中文小说编辑。只返回小说正文，不输出分析、标题或任务记录。'
-        )
-        messages = [dict(role='system', content=system_msg),
-                    dict(role='user', content=prompt)]
+    messages = _build_messages(packet)
     payload = dict(model=item.model, messages=messages, temperature=item.temperature, stream=False,
                    max_tokens=item.tokens if packet is not None else min(item.tokens, 64))
     if isinstance(extra, dict):
@@ -173,3 +187,90 @@ def complete(item, packet, timeout, *, usage=None, extra=None):
             if type(count) is int and 0 <= count < 2**53:
                 usage[key] = count
     return text
+
+
+def stream_complete(item, packet, timeout, *, extra=None):
+    """流式调用 Chat Completions，逐段产出文本；若服务端返回非流式 JSON 则自动兼容。"""
+    if item.needs_key and not item.key:
+        raise ValueError('请先在模型设置中重新填写密钥并保存')
+    address = urlsplit(item.url)
+    path = address.path
+    if not path.endswith('/chat/completions'):
+        path += '/chat/completions'
+    headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream'}
+    if item.key:
+        headers['Authorization'] = 'Bearer ' + item.key
+    messages = _build_messages(packet)
+    payload = dict(model=item.model, messages=messages, temperature=item.temperature, stream=True,
+                   max_tokens=item.tokens if packet is not None else min(item.tokens, 64))
+    if isinstance(extra, dict):
+        for k, v in extra.items():
+            if k not in payload:
+                payload[k] = v
+    connection = HTTPSConnection if address.scheme == 'https' else HTTPConnection
+    try:
+        with closing(connection(address.hostname, address.port, timeout=timeout)) as client:
+            client.request('POST', path, json.dumps(payload, ensure_ascii=False).encode(), headers)
+            with client.getresponse() as response:
+                if response.status != 200:
+                    tips = {401: '请检查密钥', 403: '请检查权限', 404: '请检查地址和模型 ID', 429: '请稍后重试'}
+                    raise ValueError(f'模型服务返回 HTTP {response.status}，' + tips.get(response.status, '请检查接口设置'))
+                ctype = (response.getheader('Content-Type') or '').lower()
+                if 'text/event-stream' not in ctype:
+                    size = 8 * 1024 * 1024
+                    raw = response.read(size + 1)
+                    if len(raw) > size:
+                        raise ValueError('模型回复超过 8 MiB')
+                    try:
+                        result = json.loads(raw)
+                        choice = result['choices'][0]
+                        text = choice['message']['content']
+                    except (LookupError, TypeError, ValueError, RecursionError):
+                        raise ValueError('请检查接口是否兼容 Chat Completions') from None
+                    if packet is not None and choice.get('finish_reason') not in (None, 'stop'):
+                        raise ValueError('生成未完成，请调整输出上限或检查服务限制')
+                    if not isinstance(text, str) or not text.strip():
+                        raise ValueError('模型未返回正文，请检查模型 ID 和输出上限')
+                    if packet and packet['模式'] == '续写' and packet['正文'].rstrip().endswith(text.strip()):
+                        raise ValueError('模型只重复了原文，请调整写作要求后重试')
+                    yield text
+                    return
+
+                full = []
+                finish_reason = None
+                while True:
+                    raw_line = response.readline(1024 * 1024)
+                    if not raw_line:
+                        break
+                    line = raw_line.decode('utf-8', errors='replace').strip()
+                    if not line or line.startswith(':'):
+                        continue
+                    if not line.startswith('data:'):
+                        continue
+                    body = line[5:].strip()
+                    if body == '[DONE]':
+                        break
+                    try:
+                        chunk = json.loads(body)
+                        choice = chunk['choices'][0]
+                    except (LookupError, TypeError, ValueError):
+                        continue
+                    delta = choice.get('delta') or {}
+                    piece = delta.get('content')
+                    if isinstance(piece, str) and piece:
+                        full.append(piece)
+                        yield piece
+                    fr = choice.get('finish_reason')
+                    if fr:
+                        finish_reason = fr
+                combined = ''.join(full)
+                if not combined.strip():
+                    raise ValueError('模型未返回正文，请检查模型 ID 和输出上限')
+                if finish_reason not in (None, 'stop'):
+                    raise ValueError('生成未完成，请调整输出上限或检查服务限制')
+                if packet and packet['模式'] == '续写' and packet['正文'].rstrip().endswith(combined.strip()):
+                    raise ValueError('模型只重复了原文，请调整写作要求后重试')
+    except TimeoutError:
+        raise ValueError('模型连接超时') from None
+    except (OSError, HTTPException, UnicodeError):
+        raise ValueError('无法连接模型，请核对服务状态、地址和证书') from None

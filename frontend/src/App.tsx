@@ -22,6 +22,7 @@ import { ModelSettingsModal } from './components/ModelSettingsModal'
 import { LocalModelPopover } from './components/LocalModelPopover'
 import { StudioToolboxModal } from './components/StudioToolboxModal'
 import { BookshelfModal } from './components/BookshelfModal'
+import { ChapterReaderModal } from './components/ChapterReaderModal'
 
 function pickWashModel(models: string[]): string {
   return (
@@ -58,6 +59,7 @@ export function App() {
   const [modelsOpen, setModelsOpen] = useState(false)
   const [toolboxOpen, setToolboxOpen] = useState(false)
   const [shelfOpen, setShelfOpen] = useState(false)
+  const [readerOpen, setReaderOpen] = useState(false)
   const [localStatus, setLocalStatus] = useState<LocalStatus | null>(null)
   const [autoSwap, setAutoSwap] = useState<boolean>(() => {
     try {
@@ -339,12 +341,14 @@ export function App() {
       original: '',
       proposed: '',
       isSelection: false,
+      startedAt: Date.now(),
     })
     try {
       let acc = ''
       await streamWrite(
         {
           op: 'write',
+          stream: true,
           n: book.number,
           model: selectedModel,
           profileRevision: getProfileRev(selectedModel),
@@ -383,7 +387,70 @@ export function App() {
     }
   }
 
-  async function handlePolishSelection(selection: string, start: number) {
+  async function handleRewriteChapter(instruction: string, words = targetWords) {
+    if (!book) return
+    if (!selectedModel) {
+      setModelsOpen(true)
+      showToast('请先添加一个写作模型', true)
+      return
+    }
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    setBusy(true)
+    setStreaming(true)
+    setPendingDiff({
+      kind: 'rewrite',
+      title: '整章重写候选',
+      subtitle: `${selectedModel} · 目标约 ${words} 字`,
+      original: body,
+      proposed: '',
+      isSelection: false,
+      startedAt: Date.now(),
+    })
+    try {
+      let acc = ''
+      await streamWrite(
+        {
+          op: 'write',
+          stream: true,
+          n: book.number,
+          model: selectedModel,
+          profileRevision: getProfileRev(selectedModel),
+          mode: '重写',
+          body,
+          selection: '',
+          instruction: instruction || '保留核心事件与人物设定，优化节奏、动作细节与对白张力，完整重写本章。',
+          targetWords: words,
+          budget,
+          place: String(facts.地点 || ''),
+          storyline: book.storyline || '主线',
+          perspective,
+          perspectiveRevision: perspective ? book.perspectiveRevision : undefined,
+          naturalStyle,
+          autoSwap,
+        },
+        (chunk) => {
+          acc += chunk
+          setPendingDiff((prev) => (prev ? { ...prev, proposed: acc } : prev))
+        },
+        ctrl.signal,
+      )
+      refreshLocalStatus(book.number)
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') {
+        showToast('已停止重写')
+      } else {
+        setPendingDiff(null)
+        showToast(err instanceof Error ? err.message : String(err), true)
+      }
+    } finally {
+      abortRef.current = null
+      setBusy(false)
+      setStreaming(false)
+    }
+  }
+
+  async function handlePolishSelection(selection: string, start: number, customInstruction?: string) {
     if (!book) return
     if (!selectedModel) {
       setModelsOpen(true)
@@ -396,28 +463,30 @@ export function App() {
     setStreaming(true)
     setPendingDiff({
       kind: 'polish',
-      title: `选段润色（${polishMode}）`,
+      title: customInstruction ? `选段改写：${customInstruction.slice(0, 16)}` : `选段润色（${polishMode}）`,
       subtitle: selectedModel,
       original: selection,
       proposed: '',
       selectionStart: start,
       selectionEnd: start + selection.length,
       isSelection: true,
+      startedAt: Date.now(),
     })
     try {
       let acc = ''
       await streamWrite(
         {
           op: 'write',
+          stream: true,
           n: book.number,
           model: selectedModel,
           profileRevision: getProfileRev(selectedModel),
           mode: '润色',
-          polish: polishMode,
+          polish: customInstruction ? '保持原风格' : polishMode,
           body,
           selection,
           selectionStart: start,
-          instruction: '',
+          instruction: customInstruction || '',
           budget,
           place: String(facts.地点 || ''),
           storyline: book.storyline || '主线',
@@ -434,7 +503,7 @@ export function App() {
       refreshLocalStatus(book.number)
     } catch (err) {
       if ((err as Error).name === 'AbortError') {
-        showToast('已停止润色')
+        showToast('已停止改写')
       } else {
         setPendingDiff(null)
         showToast(err instanceof Error ? err.message : String(err), true)
@@ -443,6 +512,36 @@ export function App() {
       abortRef.current = null
       setBusy(false)
       setStreaming(false)
+    }
+  }
+
+  async function handleDeleteChapter(n: number) {
+    if (!book) return
+    if (!window.confirm(`确定删除第 ${n} 章吗？（原 Markdown 会自动备份到 .novel/trash/ 防误删）`)) {
+      return
+    }
+    try {
+      const updated = await postBook<BookState>({ op: 'delete_chapter', n })
+      applyBook(updated)
+      showToast(`已删除第 ${n} 章（原稿已备份至 .novel/trash）`)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true)
+    }
+  }
+
+  async function handleImportTxt(text: string, filename: string) {
+    if (!book) return
+    showToast(`正在按章切分导入「${filename}」…`)
+    try {
+      const res = await postBook<{ imported: number; firstChapter: number; book: BookState }>({
+        op: 'import_txt',
+        n: book.number,
+        text,
+      })
+      applyBook(res.book)
+      showToast(`成功导入 ${res.imported} 章（从第 ${res.firstChapter} 章起）`)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true)
     }
   }
 
@@ -763,6 +862,9 @@ export function App() {
                   currentChapter={book.number}
                   onSelectChapter={handleSelectChapter}
                   onNewChapter={handleNewChapter}
+                  onDeleteChapter={handleDeleteChapter}
+                  onImportTxt={handleImportTxt}
+                  onOpenReader={() => setReaderOpen(true)}
                   onExportChapter={handleExportChapter}
                   models={book.models}
                   selectedModel={selectedModel}
@@ -793,6 +895,7 @@ export function App() {
               onAcceptDiff={handleAcceptDiff}
               onRejectDiff={() => setPendingDiff(null)}
               onContinue={handleContinue}
+              onRewriteChapter={handleRewriteChapter}
               onStopStream={() => abortRef.current?.abort()}
               onPolishSelection={handlePolishSelection}
               onHumanize={handleHumanize}
@@ -803,6 +906,7 @@ export function App() {
               }}
               jumpQuery={jumpQuery}
               onClearJump={() => setJumpQuery(null)}
+              onToast={showToast}
             />
           </Panel>
 
@@ -884,6 +988,15 @@ export function App() {
         dirty={dirty}
         onClose={() => setShelfOpen(false)}
         onBookLoaded={applyBook}
+        onToast={showToast}
+      />
+
+      {/* Continuous Full-Book Reader Modal */}
+      <ChapterReaderModal
+        open={readerOpen}
+        currentChapter={book.number}
+        onClose={() => setReaderOpen(false)}
+        onEditChapter={handleSelectChapter}
         onToast={showToast}
       />
 
