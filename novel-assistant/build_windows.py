@@ -28,8 +28,8 @@ def build():
         with zipfile.ZipFile(temp / package.name, 'w', zipfile.ZIP_DEFLATED) as archive:
             archive.write(exe, exe.name)
             archive.write(Path(sys.base_prefix) / 'LICENSE.txt', 'Python-LICENSE.txt')
-            archive.writestr('使用说明.txt', '解压后双击 ai-novel-writer.exe。新建作品时输入书名，打开旧书时选择包含正文卷和项目文件的目录。'
-                             '请保留启动窗口，保存版本后再退出。可在模型设置中按需填写服务信息。模型权重和密钥由用户提供。')
+            archive.writestr('使用说明.txt', '双击 ai-novel-writer.exe 即可直接打开独立单窗口写作工作台，关闭窗口时自动保存书架进度并退出后台。'
+                             '点击左上角书名可随时切换作品或新建书稿；加 --browser 参数可改用默认浏览器打开。模型权重和密钥由用户提供。')
         with zipfile.ZipFile(temp / package.name) as archive:
             archive.extractall(temp / '解压验证')
         subprocess.run([temp / '解压验证' / exe.name, '--self-test'], cwd=temp / '解压验证', check=True, timeout=120)

@@ -331,7 +331,7 @@ export function NovelEditor({
                 handleSubmitPrompt()
               }
             }}
-            placeholder="输入本章续写方向，回车直接生成…"
+            placeholder="留空直接按前文自动续写，或输入剧情方向…"
             className="min-w-[180px] flex-1 bg-transparent px-1.5 py-1 text-sm outline-none"
             style={{ color: 'var(--ink)' }}
           />

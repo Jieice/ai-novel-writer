@@ -151,3 +151,21 @@ export interface LocalStatus {
   models?: string[]
 }
 
+export interface ShelfBook {
+  path: string
+  title: string
+  genre: string
+  chapters: number
+  words: number
+  opened: number
+  exists: boolean
+  active: boolean
+}
+
+export interface ShelfPayload {
+  libraryDir: string
+  currentRoot: string
+  genres: string[]
+  books: ShelfBook[]
+}
+

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import {
   BookMarked,
+  ChevronDown,
   PanelLeft,
   PanelRight,
   Sun,
@@ -12,7 +13,7 @@ import {
   Database,
   Loader2,
 } from 'lucide-react'
-import type { BookState, LocalStatus, ModelProfile, PendingDiff, ThemeMode } from './types'
+import type { BookState, LocalStatus, ModelProfile, PendingDiff, ShelfPayload, ThemeMode } from './types'
 import { countChineseWords, postBook, streamWrite } from './api'
 import { LeftSidebar } from './components/LeftSidebar'
 import { NovelEditor } from './components/NovelEditor'
@@ -20,6 +21,7 @@ import { RightDock, type DockTab } from './components/RightDock'
 import { ModelSettingsModal } from './components/ModelSettingsModal'
 import { LocalModelPopover } from './components/LocalModelPopover'
 import { StudioToolboxModal } from './components/StudioToolboxModal'
+import { BookshelfModal } from './components/BookshelfModal'
 
 function pickWashModel(models: string[]): string {
   return (
@@ -39,6 +41,7 @@ function pickWriteModel(models: string[]): string {
 
 export function App() {
   const [book, setBook] = useState<BookState | null>(null)
+  const [needsBookShelf, setNeedsBookShelf] = useState<ShelfPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -53,6 +56,7 @@ export function App() {
   const [dockTab, setDockTab] = useState<DockTab>('ai')
   const [modelsOpen, setModelsOpen] = useState(false)
   const [toolboxOpen, setToolboxOpen] = useState(false)
+  const [shelfOpen, setShelfOpen] = useState(false)
   const [localStatus, setLocalStatus] = useState<LocalStatus | null>(null)
   const [autoSwap, setAutoSwap] = useState<boolean>(() => {
     try {
@@ -91,12 +95,16 @@ export function App() {
   }, [])
 
   const applyBook = useCallback((data: BookState) => {
+    setNeedsBookShelf(null)
     setBook(data)
     setBody(data.body || '')
     setFacts(data.facts || {})
     setSavedBody(data.body || '')
     setSavedFactsJson(JSON.stringify(data.facts || {}))
     setPendingDiff(null)
+    if (data.title) {
+      document.title = `${data.title} — AI 小说创作系统`
+    }
     if (data.theme) {
       setTheme(data.theme)
       document.documentElement.setAttribute('data-theme', data.theme)
@@ -112,7 +120,12 @@ export function App() {
       setLoading(true)
       setLoadError(null)
       try {
-        const data = await postBook<BookState>({ op: 'load', n })
+        const data = await postBook<BookState & { needsBook?: boolean; shelf?: ShelfPayload }>({ op: 'load', n })
+        if (data.needsBook && data.shelf) {
+          setBook(null)
+          setNeedsBookShelf(data.shelf)
+          return
+        }
         applyBook(data)
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : String(err))
@@ -126,6 +139,12 @@ export function App() {
   useEffect(() => {
     loadChapter(0)
   }, [loadChapter])
+
+  // Keep-alive SSE heartbeat so single-window EXE cleanly exits when the window closes
+  useEffect(() => {
+    const es = new EventSource('/session')
+    return () => es.close()
+  }, [])
 
   const refreshLocalStatus = useCallback(async (n = 0) => {
     try {
@@ -234,7 +253,7 @@ export function App() {
   }
 
   function getProfileRev(name: string): string | undefined {
-    return book?.profiles.find((p) => p.name === name)?.revision
+    return (book?.profiles || []).find((p) => p.name === name)?.revision
   }
 
   async function handleContinue(instruction: string) {
@@ -450,12 +469,39 @@ export function App() {
     setWashModel((prev) => (prev && nextModels.includes(prev) ? prev : pickWashModel(nextModels)))
   }
 
-  if (loading && !book) {
+  if (loading && !book && !needsBookShelf) {
     return (
       <div className="flex h-full items-center justify-center gap-2 text-sm" style={{ color: 'var(--ink-muted)' }}>
         <Loader2 className="h-4 w-4 animate-spin" />
         正在打开创作工作台…
       </div>
+    )
+  }
+
+  if (needsBookShelf && !book) {
+    return (
+      <>
+        <BookshelfModal
+          open
+          fullscreen
+          initialShelf={needsBookShelf}
+          onBookLoaded={applyBook}
+          onToast={showToast}
+        />
+        {toast && (
+          <div
+            className="fixed right-4 bottom-5 z-50 max-w-sm rounded-xl border px-4 py-2.5 text-xs font-medium"
+            style={{
+              background: toast.isError ? 'var(--danger-soft)' : 'var(--bg-elevated)',
+              borderColor: toast.isError ? 'var(--danger)' : 'var(--border-strong)',
+              color: toast.isError ? 'var(--danger)' : 'var(--ink)',
+              boxShadow: 'var(--shadow-float)',
+            }}
+          >
+            {toast.msg}
+          </div>
+        )}
+      </>
     )
   }
 
@@ -499,10 +545,17 @@ export function App() {
             <PanelLeft className="h-4 w-4" />
           </button>
 
-          <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setShelfOpen(true)}
+            className="flex items-center gap-1.5 min-w-0 rounded-lg border px-2.5 py-1 cursor-pointer transition-colors hover:opacity-85"
+            style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+            title="打开作品书架：切换书籍或开新书"
+          >
             <BookMarked className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
             <span className="truncate text-sm font-semibold">{book.title}</span>
-          </div>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ink-faint)' }} />
+          </button>
         </div>
 
         {/* Center: Chapter Pill + Word Count + Save State */}
@@ -752,6 +805,15 @@ export function App() {
           setFacts(nextFacts)
         }}
         onReloadChapter={loadChapter}
+        onToast={showToast}
+      />
+
+      {/* Bookshelf Switcher Modal */}
+      <BookshelfModal
+        open={shelfOpen}
+        dirty={dirty}
+        onClose={() => setShelfOpen(false)}
+        onBookLoaded={applyBook}
         onToast={showToast}
       />
 

@@ -2,11 +2,12 @@
 from codecs import getincrementaldecoder
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import sqlite3
-from threading import Lock, Thread, Timer
+from threading import Event, Lock, Thread, Timer
 
 from export import export, export_book
 from review import inspect_chapter, inspect_text
@@ -34,6 +35,8 @@ import voice_stats
 import craft
 import prose_wash as humanize
 import local_runner
+import shelf
+from novel import GENRES, init as init_novel
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
 WRITE_TIMEOUT = 180
@@ -341,6 +344,111 @@ def dispatch(root, data, models=None):
     return load(root, n)
 
 
+def default_library():
+    base = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2]
+    folder = base / 'books'
+    for candidate in (base, *base.parents[:2]):
+        if (candidate / 'novel-assistant').is_dir():
+            folder = candidate / 'books'
+            break
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def discover_books(library_dir):
+    roots = [library_dir]
+    if (library_dir.parent / 'novel-assistant').is_dir():
+        roots.append(library_dir.parent)
+    existing = {os.path.normcase(path) for path, *_ in shelf.entries()}
+    for parent in roots:
+        if not parent.is_dir():
+            continue
+        for child in sorted(parent.iterdir()):
+            if not child.is_dir() or child.name.startswith('.'):
+                continue
+            if (child / '正文卷').is_dir() and (child / '项目文件').is_dir():
+                if os.path.normcase(str(child.resolve())) not in existing:
+                    try:
+                        shelf.remember(child)
+                        existing.add(os.path.normcase(str(child.resolve())))
+                    except (OSError, ValueError, sqlite3.Error):
+                        pass
+
+
+def shelf_payload(server):
+    lib = getattr(server, 'library_dir', None) or default_library()
+    discover_books(lib)
+    current = os.path.normcase(str(server.root.resolve())) if server.root else ''
+    books = []
+    for path, title, genre, chapters, words, opened in shelf.entries():
+        p = Path(path)
+        books.append(dict(
+            path=path,
+            title=title,
+            genre=genre,
+            chapters=chapters,
+            words=words,
+            opened=opened,
+            exists=(p / '正文卷').is_dir() and (p / '项目文件').is_dir(),
+            active=os.path.normcase(path) == current,
+        ))
+    return dict(
+        libraryDir=str(lib),
+        currentRoot=str(server.root.resolve()) if server.root else '',
+        genres=list(GENRES),
+        books=books,
+    )
+
+
+def _load_book_payload(server, target):
+    result = dispatch(target, dict(op='load', n=0), server.models)
+    result['profiles'] = [p.public() for p in server.models.values() if isinstance(p, ai.Profile)]
+    return result
+
+
+def _switch_book(server, target_path):
+    if not isinstance(target_path, str) or not target_path.strip():
+        raise ValueError('请提供作品目录路径')
+    target = Path(target_path.strip()).expanduser().resolve()
+    if not ((target / '正文卷').is_dir() and (target / '项目文件').is_dir()):
+        raise ValueError('该目录不是有效的作品目录（缺少「正文卷」或「项目文件」）')
+    if server.root is not None:
+        try:
+            shelf.remember(server.root, refresh=True)
+        except (OSError, ValueError, sqlite3.Error):
+            pass
+    m.sync(target)
+    server.root = target
+    shelf.remember(target)
+    return _load_book_payload(server, target)
+
+
+def _create_book(server, data):
+    title = str(data.get('title') or '').strip()
+    if not title or any(ch in title for ch in ('/', '\\', ':', '*', '?', '"', '<', '>', '|')) or title in ('.', '..'):
+        raise ValueError('书名不能为空，且不能包含路径或非法文件名字符')
+    genre = str(data.get('genre') or next(iter(GENRES))).strip()
+    if genre not in GENRES:
+        raise ValueError('题材无效')
+    pov = str(data.get('pov') or '第三人称').strip() or '第三人称'
+    parent_raw = str(data.get('parentDir') or '').strip()
+    parent = Path(parent_raw).expanduser().resolve() if parent_raw else (getattr(server, 'library_dir', None) or default_library())
+    parent.mkdir(parents=True, exist_ok=True)
+    target = parent / title
+    if target.exists():
+        raise ValueError(f'「{title}」已存在，请换个书名或直接在书架中打开')
+    init_novel(target, genre, pov)
+    if server.root is not None:
+        try:
+            shelf.remember(server.root, refresh=True)
+        except (OSError, ValueError, sqlite3.Error):
+            pass
+    m.sync(target)
+    server.root = target
+    shelf.remember(target)
+    return _load_book_payload(server, target)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         # 无控制台的 Windows 版本没有标准错误流。
@@ -385,7 +493,47 @@ class Handler(BaseHTTPRequestHandler):
             # 刷新页面会取消旧请求，不能再向同一连接发送错误响应。
             self.close_connection = True
 
+    def _serve_session(self):
+        server = self.server
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Connection', 'keep-alive')
+        self.end_headers()
+        with server.session_lock:
+            server.active_sessions += 1
+            server.ever_connected = True
+            if server.idle_timer is not None:
+                server.idle_timer.cancel()
+                server.idle_timer = None
+        try:
+            self.wfile.write(b': connected\n\n')
+            self.wfile.flush()
+            while not server.shutdown_event.wait(1.5):
+                self.wfile.write(b': p\n\n')
+                self.wfile.flush()
+        except (ConnectionError, OSError, ValueError):
+            pass
+        finally:
+            self.close_connection = True
+            with server.session_lock:
+                server.active_sessions = max(0, server.active_sessions - 1)
+                if server.active_sessions == 0 and server.on_idle is not None and not server.shutdown_event.is_set():
+                    def _fire_idle():
+                        with server.session_lock:
+                            if server.active_sessions == 0 and not server.shutdown_event.is_set():
+                                server.on_idle()
+                    server.idle_timer = Timer(3.0, _fire_idle)
+                    server.idle_timer.daemon = True
+                    server.idle_timer.start()
+
     def do_GET(self):
+        if self.path == '/favicon.ico':
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path == '/session':
+            return self._serve_session()
         assets = {'/': ('studio-next.html', 'text/html'),
                   '/studio-next.js': ('studio-next.js', 'text/javascript'),
                   '/studio-next.css': ('studio-next.css', 'text/css')}
@@ -412,7 +560,7 @@ class Handler(BaseHTTPRequestHandler):
             temperature=slot.get('temperature', 0.7),
             tokens=slot.get('tokens', 4096),
         ))
-        ai.save_profile(item)
+        ai.store_profile(pname, item)
         self.server.models[pname] = item
 
     def do_POST(self):
@@ -426,8 +574,30 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > 8 * 1024 * 1024:
                 return self.send_error(413)
             data = json.loads(self.rfile.read(length), object_pairs_hook=identity.unique)
-            if data.get('op') == 'local_status':
+            op = data.get('op')
+            if op == 'local_status':
                 return self.reply(local_runner.status())
+            if op == 'shelf_list':
+                return self.reply(shelf_payload(self.server))
+            if op == 'shelf_switch':
+                return self.reply(_switch_book(self.server, data.get('path')))
+            if op == 'shelf_create':
+                return self.reply(_create_book(self.server, data))
+            if op == 'shelf_remove':
+                raw_path = str(data.get('path') or '').strip()
+                if raw_path:
+                    shelf.forget(Path(raw_path))
+                return self.reply(shelf_payload(self.server))
+            if op == 'shelf_open_folder':
+                raw_path = str(data.get('path') or '').strip()
+                target = Path(raw_path) if raw_path else (getattr(self.server, 'library_dir', None) or default_library())
+                if target.is_dir() and hasattr(os, 'startfile'):
+                    os.startfile(target)
+                return self.reply(dict(ok=True))
+            if self.server.root is None:
+                if op == 'load':
+                    return self.reply(dict(needsBook=True, shelf=shelf_payload(self.server)))
+                raise ValueError('请先在书架中选择或新建一部作品')
             if data.get('op') in ('local_start', 'local_stop', 'local_save_slots',
                                   'scenario_cast', 'scenario_preview', 'scenario_run',
                                   'memory_compress_preview', 'memory_compress_run',
@@ -595,14 +765,22 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def create_server(root, port=0, models=None, timeout=WRITE_TIMEOUT):
-    m.sync(root)
+def create_server(root, port=0, models=None, timeout=WRITE_TIMEOUT, library_dir=None, on_idle=None):
+    if root is not None:
+        m.sync(root)
     profiles = ai.read_profiles()
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     server.root = root
+    server.library_dir = library_dir or default_library()
     server.models = profiles | (models or {})
     server.write_timeout = timeout
     server.write_lock = Lock()
+    server.session_lock = Lock()
+    server.active_sessions = 0
+    server.ever_connected = False
+    server.idle_timer = None
+    server.on_idle = on_idle
+    server.shutdown_event = Event()
     return server
 
 
