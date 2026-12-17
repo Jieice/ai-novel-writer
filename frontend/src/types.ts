@@ -176,3 +176,70 @@ export interface ShelfPayload {
   books: ShelfBook[]
 }
 
+export interface BibleWorld {
+  era: string
+  geography: string
+  powerSystem: string
+  coreConflict: string
+  notes: string
+}
+
+export interface BibleCharacter {
+  id: string
+  name: string
+  role: string
+  identity: string
+  age: string
+  appearance: string
+  personality: string
+  background: string
+  goal: string
+  ability: string
+  status: string
+  notes: string
+}
+
+export interface BibleOrganization {
+  id: string
+  name: string
+  kind: string
+  leader: string
+  territory: string
+  stance: string
+  description: string
+}
+
+export interface BibleRankSystem {
+  id: string
+  system: string
+  levels: string[]
+  notes: string
+}
+
+export interface BibleRelationship {
+  id: string
+  from: string
+  to: string
+  relation: string
+  tension: string
+}
+
+export interface BibleForeshadow {
+  id: string
+  title: string
+  plantedChapter: number | null
+  dueChapter: number | null
+  status: '未回收' | '已回收' | '已废弃'
+  detail: string
+  payoff: string
+}
+
+export interface StoryBible {
+  world: BibleWorld
+  characters: BibleCharacter[]
+  organizations: BibleOrganization[]
+  ranks: BibleRankSystem[]
+  relationships: BibleRelationship[]
+  foreshadows: BibleForeshadow[]
+}
+

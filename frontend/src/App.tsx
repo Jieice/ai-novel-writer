@@ -11,6 +11,7 @@ import {
   Settings2,
   Save,
   Database,
+  ScrollText,
   Loader2,
 } from 'lucide-react'
 import type { BookState, LocalStatus, ModelProfile, PendingDiff, ShelfPayload, ThemeMode } from './types'
@@ -23,6 +24,7 @@ import { LocalModelPopover } from './components/LocalModelPopover'
 import { StudioToolboxModal } from './components/StudioToolboxModal'
 import { BookshelfModal } from './components/BookshelfModal'
 import { ChapterReaderModal } from './components/ChapterReaderModal'
+import { StoryBibleModal } from './components/StoryBibleModal'
 
 function pickWashModel(models: string[]): string {
   return (
@@ -58,6 +60,7 @@ export function App() {
   const [dockTab, setDockTab] = useState<DockTab>('ai')
   const [modelsOpen, setModelsOpen] = useState(false)
   const [toolboxOpen, setToolboxOpen] = useState(false)
+  const [bibleOpen, setBibleOpen] = useState(false)
   const [shelfOpen, setShelfOpen] = useState(false)
   const [readerOpen, setReaderOpen] = useState(false)
   const [localStatus, setLocalStatus] = useState<LocalStatus | null>(null)
@@ -792,6 +795,17 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => setBibleOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
+            style={{ borderColor: 'var(--border)', background: 'var(--bg-app)', color: 'var(--ink)' }}
+            title="全书设定集：世界观、角色卡、势力境界、人物关系与伏笔管理（AI 写前自动参考）"
+          >
+            <ScrollText className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            <span className="hidden md:inline">设定集</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setToolboxOpen(true)}
             className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
             style={{ borderColor: 'var(--border)', background: 'var(--bg-app)', color: 'var(--ink)' }}
@@ -997,6 +1011,18 @@ export function App() {
         currentChapter={book.number}
         onClose={() => setReaderOpen(false)}
         onEditChapter={handleSelectChapter}
+        onToast={showToast}
+      />
+
+      {/* Editable Story Bible Modal */}
+      <StoryBibleModal
+        open={bibleOpen}
+        bookTitle={book.title}
+        currentChapter={book.number}
+        selectedModel={selectedModel}
+        profileRevision={getProfileRev(selectedModel)}
+        autoSwap={autoSwap}
+        onClose={() => setBibleOpen(false)}
         onToast={showToast}
       />
 

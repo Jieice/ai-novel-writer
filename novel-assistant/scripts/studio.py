@@ -40,6 +40,7 @@ import craft
 import prose_wash as humanize
 import local_runner
 import shelf
+import story_bible
 from novel import GENRES, init as init_novel
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
@@ -121,6 +122,10 @@ def prepare_write(root, data, models):
     if not name:
         context = m.context(root, n, storyline=storyline, focus=(instruction, selection or body[-500:], place),
                             budget=budget)
+        bible_ctx = story_bible.prompt_summary(root)
+        if bible_ctx:
+            context = dict(context)
+            context['本书设定集'] = bible_ctx
     if 'memoryHash' in data and data['memoryHash'] != recall.digest(context):
         raise ValueError('写前记忆已变化，请重新预览后再生成')
     task = (
@@ -307,8 +312,12 @@ def _read_all_chapters(root):
 def dispatch(root, data, models=None):
     op = data['op']
     n = data.get('n', 0)
-    if type(n) is not int or not (0 <= n <= 2**63-1) or (not n and op not in ('load', 'import_txt', 'read_all')):
+    if type(n) is not int or not (0 <= n <= 2**63-1) or (not n and op not in ('load', 'import_txt', 'read_all', 'bible_load', 'bible_save')):
         raise ValueError('章号无效')
+    if op == 'bible_load':
+        return story_bible.load(root)
+    if op == 'bible_save':
+        return story_bible.save(root, data)
     if op == 'delete_chapter':
         return _delete_chapter(root, n, models)
     if op == 'import_txt':
@@ -716,7 +725,7 @@ class Handler(BaseHTTPRequestHandler):
                                   'memory_compress_preview', 'memory_compress_run',
                                   'eval_preview', 'eval_run',
                                   'team_save', 'team_preview', 'team_review', 'write', 'humanize', 'outline_generate',
-                                   'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
+                                   'suggest', 'bible_generate', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
                     return self.reply(dict(error='已有模型任务正在运行'), status=409)
                 try:
@@ -761,6 +770,13 @@ class Handler(BaseHTTPRequestHandler):
                             if isinstance(target_m, ai.Profile):
                                 local_runner.ensure_for_url(target_m.url)
                         return self.reply(outline.generate(data, self.server.models, self.server.write_timeout))
+                    if data['op'] == 'bible_generate':
+                        if data.get('autoSwap') is True:
+                            target_m = self.server.models.get(data.get('model'))
+                            if isinstance(target_m, ai.Profile):
+                                local_runner.ensure_for_url(target_m.url)
+                        return self.reply(story_bible.ai_generate(self.server.root, data, self.server.models,
+                                                                  self.server.write_timeout))
                     if data['op'] == 'suggest':
                         if data.get('autoSwap') is True:
                             target_m = self.server.models.get(data.get('model'))
