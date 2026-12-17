@@ -32,6 +32,7 @@ import slang
 import lexicon
 import voice_stats
 import craft
+import humanize
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
 WRITE_TIMEOUT = 180
@@ -137,6 +138,8 @@ def prepare_write(root, data, models):
                            data.get('calendar'), storyline)
     if style:
         packet['要求'] = (style + '\n' + instruction).strip()
+    if data.get('naturalStyle') is True and mode == '续写':
+        packet['要求'] = (humanize.NATURAL_PROSE_RULE + '\n' + packet['要求']).strip()
     variant = data.get('variant')
     if variant is not None:
         if variant not in ('用简练动作推动情节', '突出感官细节和人物反应'):
@@ -414,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
             if data.get('op') in ('scenario_cast', 'scenario_preview', 'scenario_run',
                                   'memory_compress_preview', 'memory_compress_run',
                                   'eval_preview', 'eval_run',
-                                  'team_save', 'team_preview', 'team_review', 'write', 'outline_generate',
+                                  'team_save', 'team_preview', 'team_review', 'write', 'humanize', 'outline_generate',
                                    'suggest', 'profiles', 'save_profile', 'delete_profile', 'test_profile'):
                 if not self.server.write_lock.acquire(blocking=False):
                     return self.reply(dict(error='已有模型任务正在运行'), status=409)
@@ -440,6 +443,9 @@ class Handler(BaseHTTPRequestHandler):
                     if data['op'] == 'suggest':
                         return self.reply(recorder.suggest(self.server.root, data, self.server.models,
                                                            self.server.write_timeout))
+                    if data['op'] == 'humanize':
+                        return self.reply(humanize.run(self.server.root, data, self.server.models,
+                                                       self.server.write_timeout))
                     if data['op'] != 'write':
                         return self.reply(self.settings(data))
                     command, packet = prepare_write(self.server.root, data, self.server.models)

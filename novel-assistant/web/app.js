@@ -40,7 +40,7 @@ async function run(action, writing = false) {
   finally {
     busy = false
     states.forEach(([control, disabled, readOnly]) => {
-      if (control.id !== 'generate' && control.id !== 'accept') control.disabled = disabled
+      if (control.id !== 'generate' && control.id !== 'accept' && control.id !== 'humanize-apply') control.disabled = disabled
       control.readOnly = readOnly
     })
     if (eraPanel.open) {
@@ -48,6 +48,7 @@ async function run(action, writing = false) {
     }
     el('generate').disabled = !page?.models?.length
     el('accept').disabled = !pendingWrite
+    if (el('humanize-apply')) el('humanize-apply').disabled = !el('humanize-result')?.value.trim()
   }
 }
 function count() {
@@ -133,6 +134,7 @@ function showModels(data, selected = el('model').value) {
   if (data.models.includes(selected)) el('model').value = selected
   else if (data.models.includes('默认')) el('model').value = '默认'
   destination()
+  refreshStageStatus()
 }
 const panel = el('settings-panel')
 const form = el('settings-form')
@@ -667,8 +669,11 @@ function render(data) {
   el('body').scrollTop = 0
   const {摘要, ...facts} = data.facts
   el('summary').value = 摘要 || ''
+  if (el('plan-goal')) el('plan-goal').value = 摘要 || ''
   el('facts').value = JSON.stringify(facts, null, 2)
   count()
+  lastCheckedBody = null
+  refreshStageStatus()
   for (const id of ['list','graph','timeline','versions']) el(id).replaceChildren()
   el('reminders').hidden = !data.reminders.length
   el('reminders').replaceChildren(node('strong', '伏笔提醒'))
@@ -797,7 +802,7 @@ async function writeChapter(previewOnly, memoryHash, duet=false) {
     throw Error('请核对新故事线的记忆后重新生成')
   }
   const request = {storyline, place:draft.地点 ?? '', budget:Number(el('memory-budget').value), perspective:viewpoint.value, perspectiveRevision:page.perspectiveRevision,
-    style, calendar:calendarFields(draft), n:page.number, model:el('model').value, mode,
+    style, calendar:calendarFields(draft), n:page.number, model:el('model').value, mode, naturalStyle:el('natural-style')?.checked ?? false,
     profileRevision:selectedProfile(el('model').value)?.revision, body, selection, instruction:[el('instruction').value,el('material-context').value && '参考素材（仅作参考）\n' + el('material-context').value].filter(Boolean).join('\n')}
   if (mode === '润色') {
     request.polish = el('polish').value
@@ -963,20 +968,28 @@ el('accept').onclick = () => {
   put('write-status', '预览已采纳，保存版本后才会写入作品。')
   pendingWrite = null
   el('accept').disabled = true
+  lastCheckedBody = null
+  refreshStageStatus()
 }
 document.oninput = event => {
-  if (!event.target.matches('#body,#facts,#summary')) return
+  if (!event.target.matches('#body,#facts,#summary,#plan-goal')) return
+  if (event.target.id === 'plan-goal') el('summary').value = event.target.value
+  if (event.target.id === 'summary' && el('plan-goal')) el('plan-goal').value = event.target.value
   dirty = true
   scheduleDraft()
-  if (event.target.id !== 'summary') clearEra()
+  if (event.target.id !== 'summary' && event.target.id !== 'plan-goal') clearEra()
   if (event.target.id === 'facts') refreshLine()
-  if (event.target.id === 'body' && pendingWrite) {
-    pendingWrite = null
-    el('accept').disabled = true
-    put('write-status', '正文已修改，请重新生成预览。')
+  if (event.target.id === 'body') {
+    lastCheckedBody = null
+    if (pendingWrite) {
+      pendingWrite = null
+      el('accept').disabled = true
+      put('write-status', '正文已修改，请重新生成预览。')
+    }
   }
   count()
   put('status', '尚未保存')
+  refreshStageStatus()
 }
 el('new').onclick = () => openChapter((page.chapters.at(-1)?.n || 0) + 1)
 el('save').onclick = () => run(async () => {
@@ -1160,12 +1173,20 @@ function eraReport(era,body) {
     report.append(link)
   }
 }
-el('check').onclick = () => run(async () => {
+let lastCheckedBody = null, lastCheckSummary = null
+async function runBasicCheck() {
   const body = el('body').value
   const result = await api('check',{body, facts:await readFacts()})
   eraReport(result.era,body)
-  put('notice', [...result.errors, ...result.notes, ...(result.issues || page.issues)].join('\n') || '未发现格式问题')
-})
+  const msgs = [...result.errors, ...result.notes, ...(result.issues || page.issues)]
+  const eraHits = result.era?.hits?.length || 0
+  lastCheckedBody = body
+  lastCheckSummary = {msgs, eraHits, year: result.era?.year || null}
+  put('notice', msgs.join('\n') || '未发现格式问题')
+  refreshStageStatus()
+  return lastCheckSummary
+}
+el('check').onclick = () => run(runBasicCheck)
 el('book-export').onclick = () => {
   if (!page.chapters.length) return put('notice','请先保存至少一章正文。')
   const select = el('export-volume'), groups = chapterGroups()
@@ -1202,4 +1223,233 @@ el('export').onclick = () => run(async () => {
 document.onkeydown = e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (!document.querySelector('dialog[open]')) el('save').click() }
 }
-window.addEventListener('DOMContentLoaded', () => openChapter(0))
+const flowSteps = [
+  {id:'plan', hint:'① 定大纲 · 先想好写什么', next:'开始写正文 →'},
+  {id:'write', hint:'② 写正文 · 专注落笔', next:'自动查错并校对 →'},
+  {id:'polish', hint:'③ 查错润色 · 自动挑刺', next:'去记档案 →'},
+  {id:'archive', hint:'④ 记档案 · 防吃书', next:'去导出交稿 →'},
+  {id:'publish', hint:'⑤ 导出交稿 · 本章收尾', next:'＋ 开启下一章'}
+]
+let currentStep = 'write'
+function factCount() {
+  try {
+    const obj = JSON.parse(el('facts').value || '{}')
+    return Object.keys(obj).filter(k => {
+      const v = obj[k]
+      if (v == null || v === '') return false
+      if (Array.isArray(v)) return v.length > 0
+      if (typeof v === 'object') return Object.keys(v).length > 0
+      return true
+    }).length
+  } catch { return 0 }
+}
+function refreshStageStatus() {
+  if (!page) return
+  const chars = (el('body').value.match(/[一-龥]/g) || []).length
+  const hasBody = el('body').value.trim().length > 0
+  const summary = el('summary').value.trim()
+  const factsN = factCount()
+  const saved = !!page.revision && !dirty
+  const checkedNow = lastCheckedBody !== null && lastCheckedBody === el('body').value
+  const modelName = el('model').value
+  const hasModels = !!page.models?.length
+
+  // 1. 构思状态
+  const planEl = el('plan-status')
+  if (planEl) {
+    planEl.dataset.tone = summary ? 'ok' : 'info'
+    planEl.textContent = (summary ? '✓ 本章目标已写：' + summary.slice(0, 36) : '提示：在下面写一句本章目标，或点「打开大纲规划」让 AI 帮想剧情')
+      + (hasModels ? ' · 当前 AI 模型：' + (modelName || page.models[0]) : ' · 尚未连接 AI 模型（点右上角「模型设置」）')
+  }
+  // 2. 写作提示条
+  if (el('write-setup-model')) el('write-setup-model').hidden = hasModels
+  if (el('write-guide')) {
+    el('write-guide').textContent = hasModels
+      ? '已就绪模型「' + (modelName || page.models[0]) + '」：在稿纸直接写，或滑到底部让 AI 续写；写完点右上角「自动查错并校对 →」。'
+      : '当前未配置 AI 模型，可直接手写正文，或点右侧「配置 AI 模型」接入本地 A35B / 云端接口。'
+  }
+  // 3. 校对状态
+  const polishEl = el('polish-status')
+  if (polishEl) {
+    if (!hasBody) {
+      polishEl.dataset.tone = 'warn'
+      polishEl.textContent = '⚠ 本章正文还是空的，请先回到「第 2 步 · 写正文」写出内容后再来校对。'
+    } else if (checkedNow && lastCheckSummary) {
+      const total = lastCheckSummary.msgs.length + lastCheckSummary.eraHits
+      polishEl.dataset.tone = total ? 'warn' : 'ok'
+      polishEl.textContent = total
+        ? '⚠ 基础检查发现 ' + lastCheckSummary.msgs.length + ' 条格式/设定提示'
+          + (lastCheckSummary.eraHits ? '、' + lastCheckSummary.eraHits + ' 处年代穿帮' : '')
+          + '：' + (lastCheckSummary.msgs[0] || '请查看下方年代报告')
+        : '✓ 基础检查通过（' + chars + ' 字）：未发现引号格式错误' + (lastCheckSummary.year ? '，' + lastCheckSummary.year + ' 年年代核对无穿帮' : '') + '。可继续点下方「深度挑刺」或直接去记档案。'
+    } else {
+      polishEl.dataset.tone = 'info'
+      polishEl.textContent = '正文已更新（' + chars + ' 字），点「重新基础检查」刷新结果。'
+    }
+  }
+  // 4. 归档状态
+  const archiveEl = el('archive-status')
+  if (archiveEl) {
+    const ready = saved && (summary || factsN > 0)
+    archiveEl.dataset.tone = ready ? 'ok' : 'warn'
+    archiveEl.textContent = (saved ? '✓ 已保存正式版 v' + page.revision : '⚠ 本章尚未保存正式版本（请先点右上角「保存版本」）')
+      + ' · 摘要：' + (summary ? '已填写' : '未填写')
+      + ' · 设定档案：' + (factsN ? '已记 ' + factsN + ' 项' : '暂未提取（推荐点下方主按钮自动提取）')
+  }
+  // 5. 完工导出清单
+  const list = el('publish-checklist')
+  if (list) {
+    list.replaceChildren()
+    const items = [
+      {label:'正文字数', value: hasBody ? chars + ' 字' : '未写正文', ok: hasBody, act: () => setStage('write')},
+      {label:'版本状态', value: saved ? '已保存 · v' + page.revision : '有未保存改动（点此保存）', ok: saved, act: () => el('save').click()},
+      {label:'本章摘要', value: summary ? '已填写' : '未填（点此补充）', ok: !!summary, act: () => setStage('plan')},
+      {label:'记忆档案', value: factsN ? '已记 ' + factsN + ' 项' : '未提取（点此归档）', ok: factsN > 0, act: () => setStage('archive')}
+    ]
+    for (const item of items) {
+      const btn = node('button', '')
+      btn.className = 'check-tile ' + (item.ok ? 'ok' : 'todo')
+      btn.append(node('small', (item.ok ? '✓ ' : '○ ') + item.label), node('strong', item.value))
+      btn.onclick = item.act
+      list.append(btn)
+    }
+  }
+  // 顶部步骤条真实完成状态
+  const doneMap = {
+    plan: !!summary,
+    write: hasBody,
+    polish: checkedNow && (!lastCheckSummary || (lastCheckSummary.msgs.length + lastCheckSummary.eraHits) === 0),
+    archive: saved && (!!summary || factsN > 0),
+    publish: saved && hasBody
+  }
+  document.querySelectorAll('#flow-bar .flow-step').forEach(btn => {
+    btn.classList.toggle('done', !!doneMap[btn.dataset.step] && btn.dataset.step !== currentStep)
+  })
+}
+function setStage(step) {
+  const index = flowSteps.findIndex(s => s.id === step)
+  if (index < 0) return
+  currentStep = step
+  const meta = flowSteps[index]
+  document.querySelector('main').dataset.stage = step
+  document.querySelectorAll('#flow-bar .flow-step').forEach(btn => {
+    btn.setAttribute('aria-current', btn.dataset.step === step ? 'step' : 'false')
+  })
+  document.querySelectorAll('.stage-deck').forEach(deck => { deck.hidden = deck.dataset.for !== step })
+  put('stage-hint', meta.hint)
+  el('flow-prev').hidden = index === 0
+  el('flow-next').textContent = meta.next
+  el('drafts').hidden = step !== 'write'
+  el('focus-mode').hidden = step !== 'write'
+  if (step !== 'polish') put('notice', '')
+  refreshStageStatus()
+  if (step === 'write') requestAnimationFrame(() => el('body').focus())
+  if (step === 'polish' && page && el('body').value.trim() && lastCheckedBody !== el('body').value && !busy) {
+    run(runBasicCheck)
+  }
+}
+document.querySelectorAll('#flow-bar .flow-step').forEach(btn => {
+  btn.onclick = () => setStage(btn.dataset.step)
+})
+el('flow-prev').onclick = () => {
+  const i = flowSteps.findIndex(s => s.id === currentStep)
+  if (i > 0) setStage(flowSteps[i - 1].id)
+}
+el('flow-next').onclick = () => {
+  const i = flowSteps.findIndex(s => s.id === currentStep)
+  if (currentStep === 'write' && !el('body').value.trim()) {
+    put('notice', '正文还是空的，先写几句或滑到底部让 AI 生成初稿再进入校对。（想直接跳过可点顶部「3 查错润色」）')
+    el('body').focus()
+    return
+  }
+  if (i < flowSteps.length - 1) setStage(flowSteps[i + 1].id)
+  else { el('new').click(); setStage('plan') }
+}
+if (el('publish-next-btn')) el('publish-next-btn').onclick = () => el('flow-next').click()
+if (el('write-setup-model')) el('write-setup-model').onclick = () => el('settings').click()
+// 一键去 AI 味洗稿面板
+let humanizeTarget = null
+function fillHumanizeModels() {
+  const names = profiles.map(p => p.name)
+  const washSel = el('humanize-model'), typoSel = el('humanize-typo-model')
+  const prevWash = washSel.value, prevTypo = typoSel.value
+  washSel.replaceChildren(...names.map(n => new Option(n, n)))
+  typoSel.replaceChildren(...names.map(n => new Option(n, n)))
+  if (names.includes(prevWash)) washSel.value = prevWash
+  else {
+    const picked = names.find(n => /洗稿|humanize|去ai|4b/i.test(n)) || names[0] || ''
+    if (picked) washSel.value = picked
+  }
+  if (names.includes(prevTypo)) typoSel.value = prevTypo
+  else {
+    const main = names.includes('默认') ? '默认' : (names.find(n => n !== washSel.value) || names[0] || '')
+    if (main) typoSel.value = main
+  }
+  el('humanize-run').disabled = !names.length
+}
+if (el('open-humanize')) {
+  el('open-humanize').onclick = () => {
+    const body = el('body').value
+    if (!body.trim()) { put('notice', '正文为空，请先写完正文再洗稿'); return }
+    fillHumanizeModels()
+    const start = el('body').selectionStart, end = el('body').selectionEnd
+    const hasSel = end > start && body.slice(start, end).trim().length > 0
+    el('humanize-scope').value = hasSel ? 'selection' : 'all'
+    el('humanize-scope').options[1].disabled = !hasSel
+    humanizeTarget = {body, start, end, selection: hasSel ? body.slice(start, end) : ''}
+    put('humanize-orig', hasSel ? humanizeTarget.selection : body)
+    el('humanize-result').value = ''
+    el('humanize-apply').disabled = true
+    el('humanize-typo-wrap').hidden = !el('humanize-typo-on').checked
+    put('humanize-info', profiles.length ? '点「开始洗稿」生成预览，确认后再采纳到正文。' : '请先在右上角「模型设置」添加洗稿模型配置。')
+    el('humanize-panel').showModal()
+  }
+  el('humanize-scope').onchange = () => {
+    if (!humanizeTarget) return
+    put('humanize-orig', el('humanize-scope').value === 'selection' ? humanizeTarget.selection : humanizeTarget.body)
+  }
+  el('humanize-typo-on').onchange = () => { el('humanize-typo-wrap').hidden = !el('humanize-typo-on').checked }
+  el('humanize-close').onclick = () => el('humanize-panel').close()
+  el('humanize-run').onclick = () => run(async () => {
+    const body = el('body').value
+    const useSel = el('humanize-scope').value === 'selection' && humanizeTarget?.selection
+    const washName = el('humanize-model').value
+    const wash = selectedProfile(washName)
+    if (!wash) throw Error('请先在模型设置里添加洗稿模型')
+    const req = {
+      n: page.number, body, model: washName, profileRevision: wash.revision,
+      selection: useSel ? humanizeTarget.selection : '',
+      selectionStart: useSel ? Array.from(body.slice(0, humanizeTarget.start)).length : 0
+    }
+    if (el('humanize-typo-on').checked) {
+      const typoName = el('humanize-typo-model').value
+      const typo = selectedProfile(typoName)
+      if (!typo) throw Error('请选择有效的校对模型')
+      req.typoModel = typoName
+      req.typoRevision = typo.revision
+    }
+    el('humanize-apply').disabled = true
+    put('humanize-info', '正在洗稿（首次加载 4B 模型约需 20–90 秒），请稍候……')
+    const res = await api('humanize', req)
+    el('humanize-result').value = res.text
+    el('humanize-apply').disabled = false
+    put('humanize-info', `洗稿完成（分 ${res.chunks} 块${res.typoFixed ? ' · 已校对错字' : ''}），核对无误后点「采纳到正文」。`)
+  })
+  el('humanize-apply').onclick = () => {
+    const washed = el('humanize-result').value.trim()
+    if (!washed || !humanizeTarget) return
+    const body = el('body').value
+    if (el('humanize-scope').value === 'selection' && humanizeTarget.selection && body.slice(humanizeTarget.start, humanizeTarget.end) === humanizeTarget.selection) {
+      el('body').value = body.slice(0, humanizeTarget.start) + washed + body.slice(humanizeTarget.end)
+    } else {
+      el('body').value = washed
+    }
+    el('body').dispatchEvent(new Event('input'))
+    el('humanize-panel').close()
+    put('status', '已采纳洗稿结果，请点右上角「保存版本」')
+  }
+}
+window.addEventListener('DOMContentLoaded', () => {
+  setStage('write')
+  openChapter(0)
+})

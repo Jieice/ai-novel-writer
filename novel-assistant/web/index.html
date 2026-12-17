@@ -2,15 +2,104 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AI小说创作系统</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/world.js" defer></script><script src="/recorder.js" defer></script><script src="/drafts.js" defer></script><script src="/outline.js" defer></script><script src="/relations.js" defer></script><script src="/team.js" defer></script><script src="/eval.js" defer></script><script src="/notebook.js" defer></script><script src="/insights.js" defer></script><script src="/scenarios.js" defer></script><script src="/organize.js" defer></script><script src="/ledger.js" defer></script><script src="/craft.js" defer></script></head>
 <body>
-<header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7L16 11L28 7V25L16 29L4 25Z M16 11V29 M10 3L22 7"/></svg>AI小说创作系统</div>
-<select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select>
-<button id="drafts">草稿箱</button><button id="settings">模型设置</button><span id="status" role="status">载入中</span><button id="save" class="primary">保存版本</button></header>
-<main><nav><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button><div class="plan-actions"><button id="open-outline">大纲规划</button><button id="open-scenario">剧情推演</button></div><div class="plan-actions"><button id="volumes">整理分卷</button><button id="open-organize">档案整理</button></div><div class="book-actions"><button id="open-materials">素材库</button><button id="open-daily">写作统计</button><button id="open-quality">全书分析</button><button id="open-reviews">审稿历史</button></div><div class="plan-actions"><button id="open-ledger">记忆中心</button><button id="open-checkup">旧书体检</button></div><div id="list"></div></nav>
-<article><div class="tools"><strong id="number"></strong><span id="count"></span><button id="focus-mode">专注写作</button><button id="open-team">协作审稿</button><button id="open-eval">模型评测</button><button id="open-record">提取记忆</button><button id="open-world">世界观</button><button id="open-audit">全书审查</button><button id="open-impact">改稿影响</button><button id="open-craft">写作复核</button><button id="open-style">口吻与热梗</button><button id="open-era">年代资料</button><button id="check">检查</button><button id="export">导出</button><button id="book-export">批量导出</button></div>
+<header><div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="M9 7h6"/><path d="M9 11h4"/></svg><span>AI小说创作</span></div>
+<nav class="flow-bar" id="flow-bar" aria-label="创作流程时间线">
+<button class="flow-step" data-step="plan" aria-current="false"><i>1</i><span>定大纲</span></button>
+<span class="flow-sep" aria-hidden="true">›</span>
+<button class="flow-step" data-step="write" aria-current="step"><i>2</i><span>写正文</span></button>
+<span class="flow-sep" aria-hidden="true">›</span>
+<button class="flow-step" data-step="polish" aria-current="false"><i>3</i><span>查错润色</span></button>
+<span class="flow-sep" aria-hidden="true">›</span>
+<button class="flow-step" data-step="archive" aria-current="false"><i>4</i><span>记档案</span></button>
+<span class="flow-sep" aria-hidden="true">›</span>
+<button class="flow-step" data-step="publish" aria-current="false"><i>5</i><span>导出交稿</span></button>
+</nav>
+<div class="header-actions"><span id="status" role="status">载入中</span><select id="theme" aria-label="写作主题" title="写作主题"><option value="day">日间</option><option value="night">夜间</option><option value="sage">护眼</option></select><button id="settings">模型设置</button><button id="save" class="primary">保存版本</button></div></header>
+<main data-stage="write"><nav class="sidebar"><div class="nav-book"><small>当前作品</small><h1 id="title"></h1><p id="stats"></p><button id="new">＋ 新建章节</button></div>
+<div class="nav-chapters"><div class="nav-label">章节目录</div><div id="list"></div></div></nav>
+<article>
+<div class="tools"><div class="tools-meta"><strong id="number"></strong><span id="count"></span><span id="stage-hint" class="stage-hint"></span></div>
+<div class="tools-actions"><button id="drafts">草稿箱</button><button id="focus-mode">专注写作</button><button id="flow-prev" class="ghost-nav">← 上一步</button><button id="flow-next" class="primary step-next">下一步 →</button></div></div>
 <div id="focus-bar" hidden><span id="goal-count"></span><button id="open-layout">排版与目标</button></div>
+
+<section class="stage-deck" data-for="plan" hidden>
+<div class="stage-hero">
+<div class="stage-lead"><span class="stage-badge">第 1 步 · 定大纲</span><h2>先想清楚这章要发生什么</h2><p>定好本章走向、出场人物和场景。想好了点右上角「开始写正文 →」直接落笔。</p></div>
+<div class="stage-status" id="plan-status"></div>
+<div class="stage-quick"><label>本章一句话目标（与右侧摘要同步，可留空）<input id="plan-goal" placeholder="例如：主角在雨夜渡口拿到假船票，却被师父撞见"></label></div>
+<div class="stage-primary-row">
+<button id="open-outline" class="stage-main-btn"><strong>打开大纲规划</strong><span>编辑全书 / 分卷 / 本章细纲，可让 AI 帮想剧情</span></button>
+<button id="open-world" class="stage-sub-btn"><strong>查人物与设定</strong><span>核对前文角色状态、时间线与地点</span></button>
+<button id="open-materials" class="stage-sub-btn"><strong>翻灵感素材</strong><span>查看平时记下的对白与场景笔记</span></button>
+</div>
+<details class="stage-more"><summary>更多构思工具（剧情推演 / 人物口吻 / 关系图）</summary>
+<div class="stage-more-grid">
+<button id="open-scenario" class="deck-card"><strong>剧情推演</strong><span>让 AI 比较三条不同走向 · 人物模拟</span></button>
+<button id="open-style" class="deck-card"><strong>口吻与热梗</strong><span>设定角色说话习惯与年代词库</span></button>
+<button id="open-relations" class="deck-card"><strong>人物关系图</strong><span>可视化查看角色关系网</span></button>
+</div></details>
+</div></section>
+
+<section class="stage-deck stage-strip" data-for="write" hidden>
+<div class="strip-bar"><span class="stage-badge">第 2 步 · 写正文</span><span id="write-guide">在下方稿纸直接写，或滑到底部用 AI 续写；写完点右上角「自动查错并校对 →」。</span><button id="write-setup-model" class="strip-btn" hidden>配置 AI 模型</button></div>
+</section>
+
+<section class="stage-deck" data-for="polish" hidden>
+<div class="stage-hero">
+<div class="stage-lead"><span class="stage-badge">第 3 步 · 查错润色</span><h2>自动帮你挑错漏、AI 味与逻辑毛病</h2><p>进入本步会自动查引号配对、年代穿帮与设定冲突；下方可直接改正文，或选中段落让 AI 润色。</p></div>
+<div class="stage-status" id="polish-status">进入本步时会自动执行一次基础检查……</div>
+<div class="stage-primary-row">
+<button id="open-humanize" class="stage-main-btn"><strong>一键去 AI 味洗稿（双阶段降 AI）</strong><span>用专用洗稿小模型换笔法不改剧情，可选主模型只挑错字</span></button>
+<button id="open-craft" class="stage-sub-btn"><strong>深度挑刺（AI 味 / 节奏）</strong><span>逐条排查套话、角色 OOC 与伏笔呼应</span></button>
+<button id="check" class="stage-sub-btn"><strong>重新基础检查</strong><span>立刻复查标点格式与年代穿帮</span></button>
+</div>
+<details class="stage-more"><summary>更多校对工具（AI 审稿队 / 多模型横评 / 审稿历史 / 年代资料）</summary>
+<div class="stage-more-grid">
+<button id="open-team" class="deck-card"><strong>AI 审稿队</strong><span>逻辑 / 文笔 / 读者多角色一起提意见</span></button>
+<button id="open-eval" class="deck-card"><strong>模型写作评测</strong><span>同章横评多个模型的文笔与逻辑</span></button>
+<button id="open-reviews" class="deck-card"><strong>审稿历史</strong><span>回看历次意见与修改对照</span></button>
+<button id="open-era" class="deck-card"><strong>年代资料库</strong><span>导入或查询年代词与历史参考</span></button>
+</div></details>
+</div></section>
+
+<section class="stage-deck" data-for="archive" hidden>
+<div class="stage-hero">
+<div class="stage-lead"><span class="stage-badge">第 4 步 · 记档案</span><h2>让 AI 记住这章发生的事，后面不吃书</h2><p>改完定稿后把新人物、地点变化和埋下的伏笔记入全书记忆，写下一章时 AI 会自动带入。</p></div>
+<div class="stage-status" id="archive-status"></div>
+<div class="stage-primary-row">
+<button id="open-record" class="stage-main-btn"><strong>AI 自动提取本章记忆</strong><span>从正文自动抽取摘要、人物变化与伏笔，勾选保存</span></button>
+<button id="open-ledger" class="stage-sub-btn"><strong>看全书伏笔与因果图</strong><span>追踪未回收伏笔与剧情因果链</span></button>
+<button id="open-impact" class="stage-sub-btn"><strong>查改稿影响</strong><span>修改旧章后扫描对后文的连锁影响</span></button>
+</div>
+<details class="stage-more"><summary>更多归档工具（全书审查 / 批量改名 / 旧书体检）</summary>
+<div class="stage-more-grid">
+<button id="open-audit" class="deck-card"><strong>全书审查</strong><span>核对跨故事线与时间冲突</span></button>
+<button id="open-organize" class="deck-card"><strong>档案整理</strong><span>跨章批量改名或拆分同名人物</span></button>
+<button id="open-checkup" class="deck-card"><strong>旧书体检</strong><span>汇总遗漏、失效关联与物品疑点</span></button>
+</div></details>
+</div></section>
+
+<section class="stage-deck" data-for="publish" hidden>
+<div class="stage-hero stage-finish">
+<div class="stage-lead"><span class="stage-badge">第 5 步 · 导出交稿</span><h2>核对本章完工清单，导出或开启下一章</h2><p>确认下面 4 项没问题后，可以直接导出 TXT 发网站，或一键开启下一章回到第 1 步。</p></div>
+<div class="finish-checklist" id="publish-checklist"></div>
+<div class="stage-primary-row">
+<button id="export" class="stage-main-btn"><strong>导出本章 TXT</strong><span>把当前已保存的本章正文导出为纯文本</span></button>
+<button id="book-export" class="stage-sub-btn"><strong>批量导出全书</strong><span>按卷或章节范围合并 / 分章导出</span></button>
+<button id="publish-next-btn" class="stage-sub-btn"><strong>开启下一章 →</strong><span>新建下一章并自动回到第 1 步定大纲</span></button>
+</div>
+<details class="stage-more"><summary>更多分卷与数据复盘（整理分卷 / 写作统计 / 全书分析 / 时间轴）</summary>
+<div class="stage-more-grid">
+<button id="volumes" class="deck-card"><strong>整理分卷</strong><span>设置各卷起始章与卷名分组</span></button>
+<button id="open-daily" class="deck-card"><strong>写作统计</strong><span>近七天净增与完结日期预测</span></button>
+<button id="open-quality" class="deck-card"><strong>全书分析</strong><span>章节字数节奏、人物出场与伏笔率</span></button>
+<button id="open-chronology" class="deck-card"><strong>故事时间轴</strong><span>按章序或日期回看全书进度</span></button>
+</div></details>
+</div></section>
+
 <section id="era-report" aria-live="polite" hidden></section>
-<textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea>
-<section id="writer" hidden><h2>AI 生成预览</h2><div class="writer-controls">
+<div class="sheet-wrap"><div class="sheet"><textarea id="body" aria-label="正文" placeholder="从这里写下故事的第一句……" spellcheck="false"></textarea></div></div>
+<section id="writer" hidden><h2>AI 续写与润色</h2><div class="writer-controls">
 <label>模型<select id="model" aria-label="模型"></select></label>
 <label>视角<select id="perspective" aria-label="写作视角" title="前文已保存的人物档案"><option value="">作者视角</option></select></label>
 <label>方式<select id="mode" aria-label="生成方式"><option>续写</option><option>润色</option></select></label>
@@ -20,21 +109,21 @@
 <button id="memory-preview">查看写前记忆</button><button id="generate" disabled>生成预览</button><button id="duet">双稿对比（2 次请求）</button><button id="accept" disabled>采纳到正文</button></div>
 <div id="view-scope" hidden><details id="known"><summary id="known-title"></summary><div id="known-list"></div></details>
 <p>仅附上此人章前已知的事项。本章全文、写作要求和选用的口吻仍会发送。提取记忆单独进行。</p></div>
+<label class="scope"><input id="natural-style" type="checkbox" checked> 源头防 AI 味（网文自然白话 · 禁刻意比喻 · 严守时代背景）</label>
 <label class="scope"><input id="auto-record" type="checkbox"> 本章保存后提取一次记忆，待我确认<span id="auto-target"></span></label>
 <div id="material-attachment" hidden><label>本章参考素材，生成时随写作要求发送<textarea id="material-context" rows="3"></textarea></label><button id="material-clear">移除参考素材</button></div>
 <p id="style-state" hidden></p><p id="destination"></p><p id="write-status" role="status">生成内容只进入预览，采纳后仍需手动保存。</p>
 <textarea id="preview" aria-label="生成内容预览" rows="4" readonly placeholder="生成内容会显示在这里，不会自动修改正文。"></textarea></section>
 <div id="notice" role="alert"></div></article>
 <aside><section id="reminders" aria-live="polite" hidden></section>
-<h2>查找线索</h2>
-<form id="search" role="search"><input id="query" type="search" aria-label="关键词" placeholder="人名、物件或地点" required><button>查找</button></form>
+<section class="aside-card"><h2>查找前文</h2>
+<form id="search" role="search"><input id="query" type="search" aria-label="关键词" placeholder="搜人名、物件或地点" required><button>查找</button></form>
 <label class="scope"><input id="whole" type="checkbox"> 查全书（含后文）</label>
-<div id="results" aria-live="polite"></div><button id="more" hidden>加载更多</button>
-<h2>章节笔记</h2><label for="summary">本章摘要</label><textarea id="summary" rows="3" placeholder="记下人物和情节的变化"></textarea>
-<details><summary>编辑事实记录</summary><p>填写 JSON，摘要单独编辑。别名示例 {"别名":{"吴伯":"老吴"}}。</p><textarea id="facts" aria-label="事实记录" rows="8"></textarea></details>
-<h2>故事进度</h2><button id="open-chronology">查看故事时间轴</button>
-<h2>人物关系</h2><button id="open-relations">查看关系图</button><div id="graph"></div><h2>伏笔时间线</h2><div id="timeline"></div>
-<h2>历史版本</h2><div id="versions"></div></aside></main>
+<div id="results" aria-live="polite"></div><button id="more" hidden>加载更多</button></section>
+<section class="aside-card"><h2>本章摘要</h2><textarea id="summary" rows="3" placeholder="一句话记下本章发生了什么"></textarea>
+<details><summary>编辑事实记录 (JSON)</summary><p>摘要单独编辑。别名示例 {"别名":{"吴伯":"老吴"}}。</p><textarea id="facts" aria-label="事实记录" rows="8"></textarea></details></section>
+<section class="aside-card"><h2>伏笔与关系</h2><div id="graph"></div><div id="timeline"></div></section>
+<section class="aside-card"><h2>历史版本</h2><div id="versions"></div></section></aside></main>
 <dialog id="scenario-panel" class="book-panel" aria-labelledby="scenario-title">
 <div class="style-head"><h2 id="scenario-title">剧情推演</h2><span id="scenario-scope"></span><button id="scenario-close">关闭</button></div>
 <div class="book-row"><button id="scenario-plan">比较三条路线</button><button id="scenario-act">模拟人物反应</button><button id="scenario-rule">规则推演</button><label>推演模型 <select id="scenario-model"></select></label></div>
@@ -244,7 +333,7 @@
 <h2 id="settings-title">模型设置</h2>
 <form id="settings-form" autocomplete="off">
 <label>我的配置<select id="profiles"></select></label>
-<label>服务预设<select id="preset"><option value="">自定义兼容接口</option><option value="http://127.0.0.1:11434/v1">Ollama</option><option value="http://127.0.0.1:1234/v1">LM Studio</option><option value="https://api.deepseek.com/v1">DeepSeek</option><option value="https://dashscope.aliyuncs.com/compatible-mode/v1">千问（北京）</option></select></label>
+<label>服务预设<select id="preset"><option value="">自定义兼容接口</option><option value="http://127.0.0.1:18080/v1">本地 ExLlamaV3 / 写作模型 (18080)</option><option value="http://127.0.0.1:18082/v1">本地去 AI 洗稿服务 (18082)</option><option value="http://127.0.0.1:8080/v1">本地 Strata / llama.cpp (8080)</option><option value="http://127.0.0.1:11434/v1">Ollama</option><option value="http://127.0.0.1:1234/v1">LM Studio</option><option value="https://api.openai.com/v1">OpenAI</option><option value="https://openrouter.ai/api/v1">OpenRouter（多模型聚合）</option><option value="https://api.deepseek.com/v1">DeepSeek</option><option value="https://dashscope.aliyuncs.com/compatible-mode/v1">千问（北京）</option></select></label>
 <label>配置名<input id="profile-name" required placeholder="例如，本地写作"></label>
 <label>模型 ID<input id="model-id" required placeholder="填写服务中的模型名称"></label>
 <label class="wide">API 地址<input type="url" id="api-url" required placeholder="https://example.com/v1"></label>
@@ -260,6 +349,23 @@
 <div class="style-head"><h2 id="duet-title">双稿对比</h2><button id="duet-close">关闭</button></div>
 <p id="duet-info" role="status"></p><div id="duet-rows"></div>
 <p>按合入后的整章统计，含已标记提示。选择后可预览，采纳才会修改草稿。关闭后仅保留选中的预览。</p></dialog>
+<dialog id="humanize-panel" class="book-panel" aria-labelledby="humanize-title">
+<div class="style-head"><h2 id="humanize-title">一键去 AI 味洗稿</h2><span id="humanize-badge">双阶段降 AI 管线</span><button id="humanize-close">关闭</button></div>
+<p>使用专用洗稿模型（如 <code>novel-humanize-4b</code>）替换 AI 文艺腔与套话，保留原剧情、对话与事件顺序。超过 2200 字自动按段分块洗稿。</p>
+<div class="book-row">
+<label>洗稿模型 <select id="humanize-model"></select></label>
+<label>洗稿范围 <select id="humanize-scope"><option value="all">整章正文</option><option value="selection">仅当前选中段落</option></select></label>
+</div>
+<div class="book-row">
+<label class="scope"><input id="humanize-typo-on" type="checkbox"> 洗完后只挑错字与“的/地/得”（不动笔法）</label>
+<label id="humanize-typo-wrap" hidden>校对模型 <select id="humanize-typo-model"></select></label>
+</div>
+<div class="book-row"><button id="humanize-run" class="primary">开始洗稿</button><button id="humanize-apply" disabled>采纳到正文</button><span id="humanize-info" role="status"></span></div>
+<div class="humanize-compare">
+<section><strong>洗前原稿</strong><pre id="humanize-orig"></pre></section>
+<section><strong>洗后结果（可微调后再采纳）</strong><textarea id="humanize-result" rows="14" placeholder="点击「开始洗稿」后，结果会显示在这里，不会自动覆盖正文。"></textarea></section>
+</div>
+</dialog>
 <dialog id="craft-panel" class="book-panel" aria-labelledby="craft-title">
 <div class="style-head"><h2 id="craft-title">写作复核</h2><span id="craft-scope"></span><button id="craft-close">关闭</button></div>
 <div class="book-row" id="craft-tabs"><button>人物行为</button><button>个人文风</button><button>AI 味提示</button><button>对白指纹</button><button>剧情节奏</button><button>伏笔建议</button><button>已标记</button></div>

@@ -81,7 +81,7 @@ def store_profile(name, item):
                        (name, item.url, item.model, item.temperature, item.tokens, item.needs_key))
 
 
-def complete(item, packet, timeout, *, usage=None):
+def complete(item, packet, timeout, *, usage=None, extra=None):
     if item.needs_key and not item.key:
         raise ValueError('请先在模型设置中重新填写密钥并保存')
     address = urlsplit(item.url)
@@ -103,6 +103,12 @@ def complete(item, packet, timeout, *, usage=None):
         payload = {key: packet[key] for key in ('章号', '章前', '正文')}
         messages = [dict(role='system', content=packet['指令']),
                     dict(role='user', content=json.dumps(payload, ensure_ascii=False))]
+    elif packet['模式'] == '去AI味洗稿':
+        messages = [dict(role='system', content=packet['指令']),
+                    dict(role='user', content=packet['正文'])]
+    elif packet['模式'] == '错字校对':
+        messages = [dict(role='system', content=packet['指令']),
+                    dict(role='user', content=packet['洗稿'])]
     else:
         instruction = ('接着正文最后一句往下写，写出下一步发生的新事件。第一句必须是新句子。只输出新增段落。'
                        if packet['模式'] == '续写' else '只改写选段，不续写，不增加情节，只返回改写后的选段。')
@@ -115,6 +121,10 @@ def complete(item, packet, timeout, *, usage=None):
                     dict(role='user', content=prompt)]
     payload = dict(model=item.model, messages=messages, temperature=item.temperature, stream=False,
                    max_tokens=item.tokens if packet is not None else min(item.tokens, 64))
+    if isinstance(extra, dict):
+        for k, v in extra.items():
+            if k not in payload:
+                payload[k] = v
     connection = HTTPSConnection if address.scheme == 'https' else HTTPConnection
     try:
         with closing(connection(address.hostname, address.port, timeout=timeout)) as client:

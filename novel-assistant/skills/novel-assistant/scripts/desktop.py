@@ -25,6 +25,39 @@ from studio import create_server
 RELEASES = 'https://github.com/Jieice/ai-novel-writer/releases/latest'
 
 
+def default_library():
+    """统一作品默认存放目录：源码/便携包所在项目根目录下的 books/。"""
+    base = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2]
+    folder = base / 'books'
+    for candidate in (base, *base.parents[:2]):
+        if (candidate / 'novel-assistant').is_dir():
+            folder = candidate / 'books'
+            break
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def discover_books(library_dir):
+    """自动发现默认书库与项目根目录下的已有作品（含正文卷和项目文件）。"""
+    roots = [library_dir]
+    if (library_dir.parent / 'novel-assistant').is_dir():
+        roots.append(library_dir.parent)
+    existing = {os.path.normcase(path) for path, *_ in shelf.entries()}
+    for parent in roots:
+        if not parent.is_dir():
+            continue
+        for child in sorted(parent.iterdir()):
+            if not child.is_dir() or child.name.startswith('.'):
+                continue
+            if (child / '正文卷').is_dir() and (child / '项目文件').is_dir():
+                if os.path.normcase(str(child.resolve())) not in existing:
+                    try:
+                        shelf.remember(child)
+                        existing.add(os.path.normcase(str(child.resolve())))
+                    except (OSError, ValueError, sqlite3.Error):
+                        pass
+
+
 def available_version():
     request = Request(RELEASES, method='HEAD', headers={'User-Agent': 'ai-novel-writer/' + VERSION})
     with build_opener().open(request, timeout=8) as response:
@@ -40,23 +73,57 @@ class Launcher:
     def __init__(self, window):
         self.window = window
         self.server = None
+        self.library_dir = default_library()
         window.title('AI小说创作系统')
-        window.configure(bg='#f8f7f1')
+        window.configure(bg='#f5f4f0')
+        window.minsize(640, 560)
         window.protocol('WM_DELETE_WINDOW', self.close)
-        frame = tk.Frame(window, padx=32, pady=28, bg='#f8f7f1')
+        style = ttk.Style(window)
+        try:
+            style.theme_use('clam')
+        except tk.TclError:
+            pass
+        style.configure('TFrame', background='#f5f4f0')
+        style.configure('TLabel', background='#f5f4f0', foreground='#4b5563', font=('Microsoft YaHei', 9))
+        style.configure('TButton', padding=(10, 6), font=('Microsoft YaHei', 9), background='#ffffff',
+                        foreground='#1c1917', bordercolor='#d6d3cd')
+        style.map('TButton', background=[('active', '#e6f4f1'), ('pressed', '#cceae4')])
+        style.configure('Accent.TButton', padding=(12, 8), font=('Microsoft YaHei', 10, 'bold'),
+                        background='#0f766e', foreground='#ffffff', bordercolor='#0f766e')
+        style.map('Accent.TButton', background=[('active', '#115e59'), ('pressed', '#134e4a')])
+        style.configure('TCheckbutton', background='#f5f4f0', foreground='#4b5563', font=('Microsoft YaHei', 9))
+        style.configure('Books.Treeview', rowheight=54, font=('Microsoft YaHei', 10),
+                        background='#ffffff', fieldbackground='#ffffff', foreground='#1c1917', bordercolor='#e7e5e0')
+        style.configure('Books.Treeview.Heading', font=('Microsoft YaHei', 9, 'bold'),
+                        background='#f5f4f0', foreground='#4b5563')
+
+        frame = tk.Frame(window, padx=28, pady=24, bg='#f5f4f0')
         frame.pack(fill='both', expand=True)
-        tk.Label(frame, text='AI小说创作系统', font=('Microsoft YaHei', 19, 'bold'),
-                 bg='#f8f7f1', fg='#153d38').pack(anchor='w')
-        self.info = tk.StringVar(value='新建作品时，请选择保存位置并输入书名。')
-        tk.Label(frame, textvariable=self.info, wraplength=400, justify='left', pady=16,
-                 bg='#f8f7f1', fg='#44625a').pack(anchor='w')
-        self.library = tk.Frame(frame, bg='#f8f7f1')
+        head = tk.Frame(frame, bg='#f5f4f0')
+        head.pack(fill='x')
+        tk.Label(head, text='AI小说创作系统', font=('Microsoft YaHei', 18, 'bold'),
+                 bg='#f5f4f0', fg='#1c1917').pack(side='left')
+        tk.Label(head, text='v' + VERSION, font=('Microsoft YaHei', 9, 'bold'),
+                 bg='#e6f4f1', fg='#0f766e', padx=8, pady=3).pack(side='left', padx=10)
+
+        lib_bar = tk.Frame(frame, bg='#ffffff', highlightbackground='#e7e5e0', highlightthickness=1, padx=12, pady=8)
+        lib_bar.pack(fill='x', pady=(14, 6))
+        tk.Label(lib_bar, text='默认书库', font=('Microsoft YaHei', 9, 'bold'),
+                 bg='#ffffff', fg='#0f766e').pack(side='left')
+        tk.Label(lib_bar, text=str(self.library_dir), font=('Microsoft YaHei', 9),
+                 bg='#ffffff', fg='#4b5563').pack(side='left', padx=8)
+        ttk.Button(lib_bar, text='打开书库目录', command=lambda: os.startfile(self.library_dir)).pack(side='right')
+
+        self.info = tk.StringVar(value='输入书名可直接新建到默认书库，或双击书架中的作品继续写作。')
+        tk.Label(frame, textvariable=self.info, wraplength=560, justify='left', pady=8,
+                 bg='#f5f4f0', fg='#6b7280', font=('Microsoft YaHei', 9)).pack(anchor='w')
+
+        self.library = tk.Frame(frame, bg='#f5f4f0')
         self.library.pack(fill='both', expand=True)
         self.books = ttk.Treeview(self.library, columns=('genre', 'count', 'date'), height=5,
                                   selectmode='browse', style='Books.Treeview')
-        ttk.Style(window).configure('Books.Treeview', rowheight=58)
-        for field, label, size in [('#0', '作品书架', 196), ('genre', '题材', 90),
-                                   ('count', '已保存进度', 174), ('date', '最近打开', 145)]:
+        for field, label, size in [('#0', '作品书架', 210), ('genre', '题材', 90),
+                                   ('count', '已保存进度', 160), ('date', '最近打开', 140)]:
             self.books.heading(field, text=label, anchor='w')
             self.books.column(field, width=size)
         bar = ttk.Scrollbar(self.library, command=self.books.yview)
@@ -66,27 +133,41 @@ class Launcher:
         self.books.bind('<<TreeviewSelect>>', self.describe)
         self.books.bind('<Double-1>', lambda e: self.resume() if self.books.identify_row(e.y) else None)
         self.books.bind('<Return>', lambda e: self.resume())
-        self.actions = tk.Frame(frame, bg='#f8f7f1')
-        self.actions.pack(fill='x', pady=12)
+
+        self.actions = tk.Frame(frame, bg='#f5f4f0')
+        self.actions.pack(fill='x', pady=(10, 12))
         for label, command in [('继续写作', self.resume), ('重新定位', self.locate), ('移出书架', self.remove),
                                ('恢复备份', self.recover)]:
-            ttk.Button(self.actions, text=label, command=command).pack(side='left', padx=3, ipady=3)
+            ttk.Button(self.actions, text=label, command=command).pack(side='left', padx=(0, 6))
+
         self.back = ttk.Button(frame, text='返回书架', command=self.back_to_books)
+        if sys.argv[1:] != ['--self-test']:
+            discover_books(self.library_dir)
         self.reload()
-        self.genre = ttk.Combobox(frame, values=list(GENRES), state='readonly', width=38)
+
+        self.create_box = tk.Frame(frame, bg='#ffffff', highlightbackground='#e7e5e0', highlightthickness=1, padx=14, pady=12)
+        self.create_box.pack(fill='x', pady=(0, 8))
+        create_row = tk.Frame(self.create_box, bg='#ffffff')
+        create_row.pack(fill='x')
+        tk.Label(create_row, text='新书名', bg='#ffffff', fg='#4b5563', font=('Microsoft YaHei', 9)).pack(side='left')
+        self.book_name = ttk.Entry(create_row, width=22, font=('Microsoft YaHei', 10))
+        self.book_name.pack(side='left', fill='x', expand=True, padx=(6, 10))
+        self.book_name.bind('<Return>', lambda e: self.create_in_library())
+        self.genre = ttk.Combobox(create_row, values=list(GENRES), state='readonly', width=14)
         self.genre.current(0)
-        self.genre.pack(fill='x')
-        self.new = ttk.Button(frame, text='按所选题材新建作品', command=lambda: self.choose(True))
-        self.open = ttk.Button(frame, text='打开已有作品文件夹', command=lambda: self.choose(False))
-        self.new.pack(fill='x', pady=10, ipady=6)
-        self.open.pack(fill='x', ipady=6)
+        self.genre.pack(side='left', padx=(0, 8))
+        self.new = ttk.Button(create_row, text='新建到默认书库', style='Accent.TButton', command=self.create_in_library)
+        self.new.pack(side='left')
+
+        self.open = ttk.Button(frame, text='打开已有作品文件夹（默认定位到 books/）', command=lambda: self.choose(False))
+        self.open.pack(fill='x', ipady=3)
         self.link = ttk.Entry(frame, width=40)
-        self.reopen = ttk.Button(frame, text='重新打开写作工作台', command=self.browser)
+        self.reopen = ttk.Button(frame, text='重新打开写作工作台', style='Accent.TButton', command=self.browser)
         self.folder = ttk.Button(frame, text='查看作品文件夹', command=lambda: os.startfile(self.server.root))
-        ttk.Button(frame, text='退出', command=self.close).pack(side='bottom', anchor='e', pady=(16, 0))
+        ttk.Button(frame, text='退出', command=self.close).pack(side='bottom', anchor='e', pady=(12, 0))
 
         updates = ttk.Frame(frame)
-        updates.pack(side='bottom', fill='x', pady=5)
+        updates.pack(side='bottom', fill='x', pady=(8, 2))
         self.update_text = tk.StringVar(value='当前版本 v' + VERSION)
         ttk.Label(updates, textvariable=self.update_text).pack(side='left')
         self.check = ttk.Button(updates, text='检查更新', command=self.check_update)
@@ -147,7 +228,8 @@ class Launcher:
                                             initialdir=str(folder) if folder and folder.is_dir() else None)
         if not source:
             return
-        target = filedialog.asksaveasfilename(title='输入恢复副本的新目录名', confirmoverwrite=False)
+        target = filedialog.asksaveasfilename(title='输入恢复副本的新目录名', confirmoverwrite=False,
+                                              initialdir=str(self.library_dir))
         if not target:
             return
         try:
@@ -191,7 +273,8 @@ class Launcher:
 
     def locate(self):
         if self.books.selection():
-            name = filedialog.askdirectory(title='重新选择这本书所在的目录', mustexist=True)
+            name = filedialog.askdirectory(title='重新选择这本书所在的目录', mustexist=True,
+                                           initialdir=str(self.library_dir))
             if name:
                 self.launch(Path(name), False, self.books.selection()[0])
 
@@ -209,15 +292,26 @@ class Launcher:
             for widget in (self.link, self.reopen, self.folder, self.back):
                 widget.pack_forget()
             self.library.pack(fill='both', expand=True)
-            self.actions.pack(fill='x', pady=12)
-            self.genre.pack(fill='x')
-            self.new.pack(fill='x', pady=10, ipady=6)
-            self.open.pack(fill='x', ipady=6)
+            self.actions.pack(fill='x', pady=(10, 12))
+            self.create_box.pack(fill='x', pady=(0, 8))
+            self.open.pack(fill='x', ipady=3)
             self.reload()
 
+    def create_in_library(self):
+        title = self.book_name.get().strip()
+        if not title:
+            return self.choose(True)
+        if any(c in title for c in '\\/:*?"<>|') or title in ('.', '..'):
+            messagebox.showerror('书名无效', '书名不能包含特殊路径字符，请重新输入。')
+            return
+        self.book_name.delete(0, 'end')
+        self.launch(self.library_dir / title, True)
+
     def choose(self, new):
-        name = (filedialog.asksaveasfilename(title='输入新书名，将新建同名文件夹', confirmoverwrite=False)
-                if new else filedialog.askdirectory(title='选择内含正文卷和项目文件的目录', mustexist=True))
+        name = (filedialog.asksaveasfilename(title='输入新书名，将新建同名文件夹', confirmoverwrite=False,
+                                             initialdir=str(self.library_dir))
+                if new else filedialog.askdirectory(title='选择内含正文卷和项目文件的目录', mustexist=True,
+                                                    initialdir=str(self.library_dir)))
         if not name:
             return
         self.launch(Path(name), new)
@@ -244,7 +338,7 @@ class Launcher:
             shelf.remember(book, previous)
         except (OSError, ValueError, sqlite3.Error) as exc:
             self.info.set(f'已打开作品，书架更新失败。{exc}')
-        for widget in (self.library, self.actions, self.genre, self.new, self.open):
+        for widget in (self.library, self.actions, self.create_box, self.open):
             widget.pack_forget()
         self.link.configure(state='normal')
         self.link.delete(0, 'end')
@@ -286,7 +380,7 @@ def self_test(window):
         for new in (True, False):
             app.start(book, new)
             try:
-                for asset in ('', 'app.js', 'world.js', 'recorder.js', 'drafts.js', 'outline.js', 'relations.js', 'team.js',
+                for asset in ('', 'app.js', 'world.js', 'recorder.js', 'drafts.js', 'outline.js', 'relations.js', 'team.js', 'eval.js',
                               'organize.js', 'ledger.js', 'craft.js', 'notebook.js', 'insights.js', 'scenarios.js', 'style.css'):
                     with client.open(app.url + asset, timeout=10) as result:
                         if not result.read():
