@@ -32,7 +32,7 @@ import slang
 import lexicon
 import voice_stats
 import craft
-import humanize
+import prose_wash as humanize
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
 WRITE_TIMEOUT = 180

@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import humanize
+import prose_wash as humanize
 import model_api as ai
 from novel import init
 from studio import create_server, prepare_write
