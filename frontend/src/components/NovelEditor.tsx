@@ -4,6 +4,7 @@ import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import { Sparkles, Wand2, Search, Send, Square, Feather } from 'lucide-react'
 import type { PendingDiff } from '../types'
+import { joinChapterHeading, splitChapterHeading } from '../api'
 import { DiffViewer } from './DiffViewer'
 
 interface NovelEditorProps {
@@ -13,6 +14,8 @@ interface NovelEditorProps {
   models: string[]
   selectedModel: string
   onSelectModel: (m: string) => void
+  targetWords: number
+  onChangeTargetWords: (w: number) => void
   naturalStyle: boolean
   onToggleNaturalStyle: (v: boolean) => void
   busy: boolean
@@ -20,7 +23,7 @@ interface NovelEditorProps {
   pendingDiff: PendingDiff | null
   onAcceptDiff: () => void
   onRejectDiff: () => void
-  onContinue: (instruction: string) => void
+  onContinue: (instruction: string, targetWords: number) => void
   onStopStream: () => void
   onPolishSelection: (selection: string, start: number) => void
   onHumanize: (selection?: string, start?: number) => void
@@ -67,6 +70,8 @@ export function NovelEditor({
   models,
   selectedModel,
   onSelectModel,
+  targetWords,
+  onChangeTargetWords,
   naturalStyle,
   onToggleNaturalStyle,
   busy,
@@ -83,8 +88,14 @@ export function NovelEditor({
   onClearJump,
 }: NovelEditorProps) {
   const [prompt, setPrompt] = useState('')
-  const lastExternalBody = useRef(body)
+  const { title: chapterTitle, content: bodyContent } = splitChapterHeading(body)
+  const titleRef = useRef(chapterTitle)
+  titleRef.current = chapterTitle
+  const chapterNumRef = useRef(chapterNumber)
+  chapterNumRef.current = chapterNumber
+  const lastExternalContent = useRef(bodyContent)
   const syncing = useRef(false)
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null)
 
   const editor = useEditor({
     extensions: [
@@ -101,10 +112,10 @@ export function NovelEditor({
         horizontalRule: false,
       }),
       Placeholder.configure({
-        placeholder: '直接落笔写正文，或在下方的指令栏里让 AI 顺着记忆与大纲续写…',
+        placeholder: '直接落笔写正文，或在下方的指令栏里直接点「续写」顺着记忆与大纲往下写…',
       }),
     ],
-    content: textToDoc(body),
+    content: textToDoc(bodyContent),
     editorProps: {
       attributes: {
         class: 'novel-tiptap',
@@ -113,21 +124,28 @@ export function NovelEditor({
     onUpdate({ editor: ed }) {
       if (syncing.current) return
       const plain = docToText(ed)
-      lastExternalBody.current = plain
-      onChangeBody(plain)
+      lastExternalContent.current = plain
+      onChangeBody(joinChapterHeading(chapterNumRef.current, titleRef.current, plain))
     },
   })
 
-  // Sync external body changes (chapter switch, diff accept, version restore)
+  // Sync external body changes (chapter switch, diff accept, version restore) without touching cursor on auto-save
   useEffect(() => {
     if (!editor) return
-    if (body !== lastExternalBody.current) {
+    if (bodyContent !== lastExternalContent.current) {
       syncing.current = true
-      lastExternalBody.current = body
-      editor.commands.setContent(textToDoc(body), false)
+      lastExternalContent.current = bodyContent
+      editor.commands.setContent(textToDoc(bodyContent), false)
       syncing.current = false
     }
-  }, [body, editor])
+  }, [bodyContent, editor])
+
+  // Auto-scroll to diff card when AI starts generating
+  useEffect(() => {
+    if (pendingDiff && scrollAreaRef.current) {
+      scrollAreaRef.current.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }, [Boolean(pendingDiff)])
 
   // Jump to text when user clicks a check hit or search result
   useEffect(() => {
@@ -173,18 +191,17 @@ export function NovelEditor({
     if (from === to) return null
     const selected = editor.state.doc.textBetween(from, to, '\n\n', '\n')
     if (!selected.trim()) return null
-    const full = docToText(editor)
-    // Compute approximate start by measuring text before `from`
     const before = editor.state.doc.textBetween(0, from, '\n\n', '\n')
-    let start = full.indexOf(selected, Math.max(0, before.length - 4))
-    if (start === -1) start = full.indexOf(selected)
+    const prefixLen = Math.max(0, body.length - bodyContent.length)
+    let start = body.indexOf(selected, Math.max(0, prefixLen + before.length - 4))
+    if (start === -1) start = body.indexOf(selected)
     if (start === -1) return null
     return { text: selected, start }
   }
 
   function handleSubmitPrompt() {
     if (busy) return
-    onContinue(prompt.trim())
+    onContinue(prompt.trim(), targetWords)
     setPrompt('')
   }
 
@@ -256,10 +273,10 @@ export function NovelEditor({
       )}
 
       {/* Scrollable Editorial Paper Canvas */}
-      <div className="flex-1 overflow-y-auto px-6 pt-8 pb-28 sm:px-10">
-        <div className="mx-auto mb-5 flex max-w-[740px] items-baseline justify-between border-b pb-3" style={{ borderColor: 'var(--border)' }}>
+      <div ref={scrollAreaRef} className="flex-1 overflow-y-auto px-6 pt-8 pb-28 sm:px-10">
+        <div className="mx-auto mb-5 flex max-w-[740px] items-baseline gap-3 border-b pb-3" style={{ borderColor: 'var(--border)' }}>
           <h2
-            className="text-xl font-semibold tracking-wide"
+            className="shrink-0 text-xl font-semibold tracking-wide"
             style={{
               fontFamily: '"Songti SC", "Noto Serif SC", "STSong", Georgia, serif',
               color: 'var(--ink)',
@@ -267,9 +284,21 @@ export function NovelEditor({
           >
             第 {chapterNumber} 章
           </h2>
-          <span className="text-xs" style={{ color: 'var(--ink-faint)' }}>
-            选中任意文字可浮出润色 / 去 AI 洗稿菜单
-          </span>
+          <input
+            type="text"
+            value={chapterTitle}
+            onChange={(e) => {
+              const nextTitle = e.target.value
+              onChangeBody(joinChapterHeading(chapterNumber, nextTitle, bodyContent))
+            }}
+            placeholder="输入章节名（新章留空时 AI 续写自动起名）"
+            aria-label="章节名称"
+            className="min-w-0 flex-1 bg-transparent text-lg font-medium outline-none"
+            style={{
+              fontFamily: '"Songti SC", "Noto Serif SC", "STSong", Georgia, serif',
+              color: 'var(--ink)',
+            }}
+          />
         </div>
 
         {/* Inline Diff Review Card */}
@@ -335,6 +364,23 @@ export function NovelEditor({
             className="min-w-[180px] flex-1 bg-transparent px-1.5 py-1 text-sm outline-none"
             style={{ color: 'var(--ink)' }}
           />
+
+          <select
+            value={targetWords}
+            onChange={(e) => onChangeTargetWords(Number(e.target.value))}
+            aria-label="目标续写字数"
+            title="每次续写的目标字数"
+            className="rounded-lg border px-2 py-1 text-[11px] font-medium outline-none cursor-pointer"
+            style={{
+              background: 'var(--bg-app)',
+              borderColor: 'var(--border)',
+              color: 'var(--ink-muted)',
+            }}
+          >
+            <option value={1000}>约1000字</option>
+            <option value={2000}>约2000字</option>
+            <option value={3000}>约3000字</option>
+          </select>
 
           <button
             type="button"

@@ -39,7 +39,7 @@ import shelf
 from novel import GENRES, init as init_novel
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1]) / 'web'
-WRITE_TIMEOUT = 180
+WRITE_TIMEOUT = 300
 
 
 def load_model_config(path):
@@ -144,6 +144,21 @@ def prepare_write(root, data, models):
         packet['要求'] = (style + '\n' + instruction).strip()
     if data.get('naturalStyle') is True and mode == '续写':
         packet['要求'] = (humanize.NATURAL_PROSE_RULE + '\n' + packet['要求']).strip()
+    if mode == '续写':
+        target_words = data.get('targetWords')
+        if type(target_words) is int and 300 <= target_words <= 6000:
+            floor_words = max(300, int(target_words * 0.75))
+            packet['要求'] = (
+                f'本次续写目标篇幅约 {target_words} 字（请至少写足 {floor_words} 字），'
+                '充分展开具体动作、对白、感官细节与情节推进，写出完整场景，不要寥寥几百字草草收尾。\n'
+                + packet['要求']
+            ).strip()
+        if data.get('needTitle') is True:
+            packet['需要标题'] = True
+            packet['要求'] = (
+                f'本章尚未命名，请先在第一行写简短章节标题（格式：第{n}章 章名，例如：第{n}章 雨夜来客，不要加 # 号），空一行后再写正文。\n'
+                + packet['要求']
+            ).strip()
     variant = data.get('variant')
     if variant is not None:
         if variant not in ('用简练动作推动情节', '突出感官细节和人物反应'):

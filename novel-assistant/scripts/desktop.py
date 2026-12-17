@@ -11,6 +11,7 @@ from threading import Event, Thread
 from urllib.request import build_opener, ProxyHandler, Request
 import webbrowser
 
+import local_runner
 import shelf
 from studio import create_server, default_library, discover_books
 
@@ -78,6 +79,8 @@ def run_app(browser_mode=False):
     url = f'http://127.0.0.1:{server.server_port}/'
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    # 启动软件时默认在后台拉起本机主写作模型（如 30B），无需每次手动点启动
+    Thread(target=local_runner.auto_start_default, daemon=True).start()
 
     try:
         open_single_window(url, browser_mode=browser_mode)
@@ -100,6 +103,7 @@ def run_app(browser_mode=False):
                 shelf.remember(server.root, refresh=True)
             except (OSError, ValueError, sqlite3.Error):
                 pass
+        local_runner.stop_managed()
         server.shutdown()
         server.server_close()
 

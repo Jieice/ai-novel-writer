@@ -81,11 +81,41 @@ export function countChineseWords(text: string): number {
   return text.replace(/\s+/g, '').length
 }
 
+export function splitChapterHeading(body: string): { title: string; content: string } {
+  const normalized = (body || '').replace(/\r\n/g, '\n')
+  const nl = normalized.indexOf('\n')
+  const firstLine = (nl >= 0 ? normalized.slice(0, nl) : normalized).trim()
+  const rest = nl >= 0 ? normalized.slice(nl + 1).replace(/^\n+/, '') : ''
+
+  // Matches: "第1章 雨夜来客", "第一章：雨夜来客", "# 第1章 雨夜来客", "# 雨夜来客"
+  const chMatch = firstLine.match(/^#*\s*第\s*[0-9一二三四五六七八九十百千万零两]+\s*章[\s:：·\-—]*(.*)$/)
+  if (chMatch) {
+    return { title: (chMatch[1] || '').trim(), content: rest }
+  }
+  const mdMatch = firstLine.match(/^#+\s+(.+)$/)
+  if (mdMatch) {
+    return { title: mdMatch[1].trim(), content: rest }
+  }
+  return { title: '', content: normalized }
+}
+
+export function joinChapterHeading(n: number, title: string, content: string): string {
+  const cleanTitle = title.replace(/\r?\n/g, ' ').trim()
+  if (!cleanTitle) return content
+  const cleanContent = content.replace(/^\n+/, '')
+  return cleanContent ? `第${n}章 ${cleanTitle}\n\n${cleanContent}` : `第${n}章 ${cleanTitle}`
+}
+
 export function chapterDisplayTitle(n: number, heading?: string): string {
   const firstLine = (heading || '').split(/\r?\n/)[0]?.trim() || ''
   if (!firstLine) return `第 ${n} 章`
-  if (/^第\s*\d+\s*章/.test(firstLine) || firstLine.startsWith('#')) {
-    return firstLine.replace(/^#+\s*/, '').slice(0, 22)
+  const chMatch = firstLine.match(/^#*\s*第\s*[0-9一二三四五六七八九十百千万零两]+\s*章[\s:：·\-—]*(.*)$/)
+  if (chMatch) {
+    const t = (chMatch[1] || '').trim()
+    return t ? `第${n}章 · ${t.slice(0, 16)}` : `第 ${n} 章`
   }
-  return `第 ${n} 章 · ${firstLine.slice(0, 14)}`
+  if (firstLine.startsWith('#')) {
+    return `第${n}章 · ${firstLine.replace(/^#+\s*/, '').slice(0, 16)}`
+  }
+  return `第${n}章 · ${firstLine.slice(0, 14)}`
 }

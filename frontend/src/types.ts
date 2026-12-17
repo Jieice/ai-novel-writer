@@ -139,6 +139,7 @@ export interface LocalSlot {
 export interface LocalStatus {
   slots: LocalSlot[]
   activeSlotId: string | null
+  startingSlotId?: string | null
   switching: boolean
   lastError: string
   gpu: {

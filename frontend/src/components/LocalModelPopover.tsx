@@ -27,6 +27,10 @@ export function LocalModelPopover({
 
   const slots = status?.slots || []
   const activeSlot = slots.find((s) => s.ready) || null
+  const startingSlot = status?.switching
+    ? slots.find((s) => s.id === status.startingSlotId) || null
+    : null
+  const isSwitching = Boolean(busyId || status?.switching)
   const gpu = status?.gpu || null
   const vramPct = gpu && gpu.totalMiB > 0 ? Math.min(100, Math.round((gpu.usedMiB / gpu.totalMiB) * 100)) : 0
 
@@ -123,14 +127,18 @@ export function LocalModelPopover({
         }}
         title="本机模型一键启停与 30B/4B 显存热切"
       >
-        {busyId ? (
+        {isSwitching ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
         ) : (
           <Cpu className="h-3.5 w-3.5" />
         )}
         <span className="max-w-[140px] truncate">
-          {busyId
-            ? '热切中…'
+          {isSwitching
+            ? startingSlot?.role === 'wash'
+              ? '启动 4B 中…'
+              : startingSlot
+                ? '启动 30B 中…'
+                : '热切中…'
             : activeSlot
               ? activeSlot.role === 'wash'
                 ? '4B 洗稿就绪'

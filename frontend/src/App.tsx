@@ -14,7 +14,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import type { BookState, LocalStatus, ModelProfile, PendingDiff, ShelfPayload, ThemeMode } from './types'
-import { countChineseWords, postBook, streamWrite } from './api'
+import { countChineseWords, postBook, splitChapterHeading, streamWrite } from './api'
 import { LeftSidebar } from './components/LeftSidebar'
 import { NovelEditor } from './components/NovelEditor'
 import { RightDock, type DockTab } from './components/RightDock'
@@ -33,6 +33,7 @@ function pickWashModel(models: string[]): string {
 
 function pickWriteModel(models: string[]): string {
   return (
+    models.find((m) => /30b|写作|muse/i.test(m) && !/洗|4b|humanize|deai|去ai/i.test(m)) ||
     models.find((m) => !/洗|humanize|deai|去ai/i.test(m)) ||
     models[0] ||
     ''
@@ -71,6 +72,14 @@ export function App() {
   const [selectedModel, setSelectedModel] = useState('')
   const [washModel, setWashModel] = useState('')
   const [typoModel, setTypoModel] = useState('')
+  const [targetWords, setTargetWords] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('ai-novel-writer-target-words'))
+      return [1000, 2000, 3000].includes(saved) ? saved : 2000
+    } catch {
+      return 2000
+    }
+  })
   const [naturalStyle, setNaturalStyle] = useState(true)
   const [polishMode, setPolishMode] = useState('保持原风格')
   const [perspective, setPerspective] = useState('')
@@ -158,9 +167,19 @@ export function App() {
   useEffect(() => {
     if (!book) return
     refreshLocalStatus(book.number)
-    const timer = window.setInterval(() => refreshLocalStatus(book.number), 15000)
+    const intervalMs = localStatus?.switching ? 1500 : 12000
+    const timer = window.setInterval(() => refreshLocalStatus(book.number), intervalMs)
     return () => window.clearInterval(timer)
-  }, [book?.number, refreshLocalStatus])
+  }, [book?.number, localStatus?.switching, refreshLocalStatus])
+
+  const handleChangeTargetWords = useCallback((w: number) => {
+    setTargetWords(w)
+    try {
+      window.localStorage.setItem('ai-novel-writer-target-words', String(w))
+    } catch {
+      // ignore storage errors
+    }
+  }, [])
 
   const handleToggleAutoSwap = useCallback((v: boolean) => {
     setAutoSwap(v)
@@ -181,25 +200,52 @@ export function App() {
 
   const wordCount = useMemo(() => countChineseWords(body), [body])
 
-  const handleSave = useCallback(async () => {
-    if (!book || saving) return
-    setSaving(true)
-    try {
-      const updated = await postBook<BookState>({
-        op: 'save',
-        n: book.number,
-        body,
-        facts,
-        revision: book.revision,
-      })
-      applyBook(updated)
-      showToast(`第 ${updated.number} 章已保存（版本 #${updated.revision}）`)
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), true)
-    } finally {
-      setSaving(false)
-    }
-  }, [book, body, facts, saving, applyBook, showToast])
+  const saveChapter = useCallback(
+    async (opts?: { nextBody?: string; nextFacts?: Record<string, unknown>; silent?: boolean }): Promise<boolean> => {
+      if (!book || saving) return false
+      const bodyToSave = opts?.nextBody ?? body
+      const factsToSave = opts?.nextFacts ?? facts
+      setSaving(true)
+      try {
+        const updated = await postBook<BookState>({
+          op: 'save',
+          n: book.number,
+          body: bodyToSave,
+          facts: factsToSave,
+          revision: book.revision,
+        })
+        // Update saved markers & metadata without clobbering user's live typing/cursor
+        setBook((prev) => (prev ? { ...prev, ...updated, body: prev.body } : updated))
+        setSavedBody(bodyToSave)
+        setSavedFactsJson(JSON.stringify(factsToSave))
+        if (!opts?.silent) {
+          showToast(`第 ${updated.number} 章已保存（版本 #${updated.revision}）`)
+        }
+        return true
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), true)
+        return false
+      } finally {
+        setSaving(false)
+      }
+    },
+    [book, body, facts, saving, showToast],
+  )
+
+  const handleSave = useCallback(() => {
+    void saveChapter({ silent: false })
+  }, [saveChapter])
+
+  // Debounced auto-save 2.5s after user stops typing
+  useEffect(() => {
+    if (!book || !dirty || busy || saving || pendingDiff) return
+    // Don't auto-save a completely empty brand-new chapter
+    if (book.revision === 0 && !body.trim()) return
+    const timer = window.setTimeout(() => {
+      void saveChapter({ silent: true })
+    }, 2500)
+    return () => window.clearTimeout(timer)
+  }, [book, dirty, busy, saving, pendingDiff, body, saveChapter])
 
   // Ctrl+S / Cmd+S global shortcut
   useEffect(() => {
@@ -213,10 +259,11 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [handleSave])
 
-  function handleSelectChapter(n: number) {
+  async function handleSelectChapter(n: number) {
     if (!book || n === book.number) return
-    if (dirty && !window.confirm(`第 ${book.number} 章还有未保存修改，确定切换到第 ${n} 章吗？`)) {
-      return
+    if (dirty && !(book.revision === 0 && !body.trim())) {
+      const ok = await saveChapter({ silent: true })
+      if (!ok) return
     }
     loadChapter(n)
   }
@@ -256,13 +303,15 @@ export function App() {
     return (book?.profiles || []).find((p) => p.name === name)?.revision
   }
 
-  async function handleContinue(instruction: string) {
+  async function handleContinue(instruction: string, words = targetWords) {
     if (!book) return
     if (!selectedModel) {
       setModelsOpen(true)
       showToast('请先添加一个写作模型', true)
       return
     }
+    const { title: existingTitle, content: existingContent } = splitChapterHeading(body)
+    const needTitle = !existingTitle && !existingContent.trim()
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setBusy(true)
@@ -270,7 +319,7 @@ export function App() {
     setPendingDiff({
       kind: 'continue',
       title: 'AI 续写候选',
-      subtitle: `${selectedModel}${naturalStyle ? ' · 源头防 AI 味' : ''}`,
+      subtitle: `${selectedModel} · 目标约 ${words} 字${naturalStyle ? ' · 防 AI 味' : ''}`,
       original: '',
       proposed: '',
       isSelection: false,
@@ -287,6 +336,8 @@ export function App() {
           body,
           selection: '',
           instruction: instruction || '顺着当前场景和人物状态自然推进剧情，保持具体动作与细节。',
+          targetWords: words,
+          needTitle,
           budget,
           place: String(facts.地点 || ''),
           storyline: book.storyline || '主线',
@@ -432,35 +483,36 @@ export function App() {
     }
   }
 
-  function handleAcceptDiff() {
+  async function handleAcceptDiff() {
     if (!pendingDiff) return
+    let nextBody = body
     if (pendingDiff.kind === 'continue') {
       const trimmed = pendingDiff.proposed.trim()
-      const next = body.trim() ? `${body.replace(/\s+$/, '')}\n\n${trimmed}` : trimmed
-      setBody(next)
+      nextBody = body.trim() ? `${body.replace(/\s+$/, '')}\n\n${trimmed}` : trimmed
     } else if (
       pendingDiff.isSelection &&
       pendingDiff.selectionStart !== undefined &&
       pendingDiff.selectionEnd !== undefined &&
       body.slice(pendingDiff.selectionStart, pendingDiff.selectionEnd) === pendingDiff.original
     ) {
-      const next =
+      nextBody =
         body.slice(0, pendingDiff.selectionStart) +
         pendingDiff.proposed +
         body.slice(pendingDiff.selectionEnd)
-      setBody(next)
     } else if (pendingDiff.isSelection) {
       const idx = body.indexOf(pendingDiff.original)
       if (idx >= 0) {
-        setBody(body.slice(0, idx) + pendingDiff.proposed + body.slice(idx + pendingDiff.original.length))
+        nextBody = body.slice(0, idx) + pendingDiff.proposed + body.slice(idx + pendingDiff.original.length)
       } else {
-        setBody(pendingDiff.proposed)
+        nextBody = pendingDiff.proposed
       }
     } else {
-      setBody(pendingDiff.proposed)
+      nextBody = pendingDiff.proposed
     }
+    setBody(nextBody)
     setPendingDiff(null)
-    showToast('已采纳到正文（别忘了按 Ctrl+S 保存版本）')
+    const saved = await saveChapter({ nextBody, silent: true })
+    showToast(saved ? '已采纳并自动保存' : '已采纳到正文')
   }
 
   function handleProfilesChanged(nextProfiles: ModelProfile[], nextModels: string[]) {
@@ -575,7 +627,7 @@ export function App() {
               className="h-2 w-2 rounded-full"
               style={{ background: dirty ? 'var(--warn)' : 'var(--ok)' }}
             />
-            {dirty ? '未保存' : book.revision ? `已保存 #${book.revision}` : '新章'}
+            {saving ? '保存中…' : dirty ? '即将自动保存' : book.revision ? `已自动保存 #${book.revision}` : '新章'}
           </span>
         </div>
 
@@ -715,6 +767,8 @@ export function App() {
               models={book.models}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              targetWords={targetWords}
+              onChangeTargetWords={handleChangeTargetWords}
               naturalStyle={naturalStyle}
               onToggleNaturalStyle={setNaturalStyle}
               busy={busy}

@@ -110,14 +110,28 @@ def complete(item, packet, timeout, *, usage=None, extra=None):
         messages = [dict(role='system', content=packet['指令']),
                     dict(role='user', content=packet['洗稿'])]
     else:
-        instruction = ('接着正文最后一句往下写，写出下一步发生的新事件。第一句必须是新句子。只输出新增段落。'
-                       if packet['模式'] == '续写' else '只改写选段，不续写，不增加情节，只返回改写后的选段。')
+        need_title = bool(packet.get('需要标题'))
+        has_body = bool(str(packet.get('正文') or '').strip())
+        if packet['模式'] == '续写':
+            if has_body:
+                instruction = '接着正文最后一句往下写，写出下一步发生的新事件。第一句必须是新句子。只输出新增段落。'
+            elif need_title:
+                instruction = f"从头写出第{packet['章号']}章的章节标题与完整正文。第一行写「第{packet['章号']}章 简短章名」，空一行后直接进入具体场景与人物动作。"
+            else:
+                instruction = '从头写出本章正文，直接进入具体场景与人物动作，不重复前章已有段落。'
+        else:
+            instruction = '只改写选段，不续写，不增加情节，只返回改写后的选段。'
         if packet['模式'] == '润色' and '选段起点' in packet:
             instruction += f"选段从正文第{packet['选段起点'] + 1}个字符开始，结合该处上下文。"
         prompt = '\n'.join(['写前记忆（仅供参考）', json.dumps(packet['写前记忆'], ensure_ascii=False),
                             f"第{packet['章号']}章正文", packet['正文'], '选段', packet['选段'],
                             instruction, '作者要求（优先遵守指定的篇幅、格式和语气）', packet['要求']])
-        messages = [dict(role='system', content='你是中文小说编辑。只返回小说正文，不输出分析、标题或任务记录。'),
+        system_msg = (
+            '你是中文小说作家。第一行输出简短章节标题（格式：第N章 简短章名，不加 #），空一行后只返回小说正文，不输出分析或任务记录。'
+            if need_title
+            else '你是中文小说编辑。只返回小说正文，不输出分析、标题或任务记录。'
+        )
+        messages = [dict(role='system', content=system_msg),
                     dict(role='user', content=prompt)]
     payload = dict(model=item.model, messages=messages, temperature=item.temperature, stream=False,
                    max_tokens=item.tokens if packet is not None else min(item.tokens, 64))

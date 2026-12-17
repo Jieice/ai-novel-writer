@@ -17,6 +17,7 @@ _LOCK = threading.Lock()
 _PROCS: dict[str, subprocess.Popen] = {}
 _LOG_FILES: dict[str, object] = {}
 _SWITCHING = False
+_STARTING_ID: str | None = None
 _LAST_ERROR = ''
 
 
@@ -241,6 +242,7 @@ def status() -> dict:
     return {
         'slots': rows,
         'activeSlotId': active_id,
+        'startingSlotId': _STARTING_ID,
         'switching': _SWITCHING,
         'lastError': _LAST_ERROR,
         'gpu': query_gpu(),
@@ -248,9 +250,10 @@ def status() -> dict:
 
 
 def stop(slot_id: str | None = None) -> dict:
-    global _SWITCHING, _LAST_ERROR
+    global _SWITCHING, _STARTING_ID, _LAST_ERROR
     with _LOCK:
         _SWITCHING = True
+        _STARTING_ID = None
         _LAST_ERROR = ''
         try:
             slots = read_slots()
@@ -261,11 +264,58 @@ def stop(slot_id: str | None = None) -> dict:
             time.sleep(0.5)
         finally:
             _SWITCHING = False
+            _STARTING_ID = None
     return status()
 
 
+def stop_managed():
+    """退出软件时仅停止由本软件启动的本地模型进程，释放显存。"""
+    with _LOCK:
+        for sid, proc in list(_PROCS.items()):
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=4)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            _PROCS.pop(sid, None)
+            lf = _LOG_FILES.pop(sid, None)
+            if lf:
+                try:
+                    lf.close()
+                except Exception:
+                    pass
+
+
+def auto_start_default(timeout: int = 120) -> bool:
+    """软件启动时默认拉起主写作模型（若尚无任何本地槽位运行）。"""
+    slots = read_slots()
+    if not slots:
+        return False
+    # 已有任何槽位正在运行或监听时不打扰
+    for s in slots:
+        listening, ready = _probe_health(s['port'])
+        if listening or ready:
+            return False
+    installed = [s for s in slots if Path(s['executable']).exists()]
+    if not installed:
+        return False
+    # 优先选主写作槽位（role == 'write' 且未显式关闭 autoStart）
+    target = next((s for s in installed if s.get('role') == 'write' and s.get('autoStart', True) is not False), None)
+    if target is None:
+        return False
+    try:
+        start(target['id'], timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
 def start(slot_id: str, timeout: int = 120) -> dict:
-    global _SWITCHING, _LAST_ERROR
+    global _SWITCHING, _STARTING_ID, _LAST_ERROR
     with _LOCK:
         slots = read_slots()
         target = next((s for s in slots if s['id'] == slot_id), None)
@@ -280,6 +330,7 @@ def start(slot_id: str, timeout: int = 120) -> dict:
             return status()
 
         _SWITCHING = True
+        _STARTING_ID = slot_id
         _LAST_ERROR = ''
         try:
             # 独占显存热卸载：先停止所有其他本地模型
@@ -328,6 +379,7 @@ def start(slot_id: str, timeout: int = 120) -> dict:
             raise ValueError(msg)
         finally:
             _SWITCHING = False
+            _STARTING_ID = None
 
 
 def ensure_for_url(api_url: str, timeout: int = 120) -> bool:
