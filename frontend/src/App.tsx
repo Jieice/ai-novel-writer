@@ -37,8 +37,17 @@ function pickWashModel(models: string[]): string {
 
 function pickWriteModel(models: string[]): string {
   return (
-    models.find((m) => /30b|写作|muse/i.test(m) && !/洗|4b|humanize|deai|去ai/i.test(m)) ||
-    models.find((m) => !/洗|humanize|deai|去ai/i.test(m)) ||
+    models.find((m) => /30b|写作|muse/i.test(m) && !/洗|4b|humanize|deai|去ai|gsq|灵感/i.test(m)) ||
+    models.find((m) => !/洗|humanize|deai|去ai|gsq|灵感/i.test(m)) ||
+    models[0] ||
+    ''
+  )
+}
+
+function pickChatModel(models: string[], fallbackWrite: string): string {
+  return (
+    models.find((m) => /gsq|strata|灵感|iq3/i.test(m)) ||
+    fallbackWrite ||
     models[0] ||
     ''
   )
@@ -77,6 +86,13 @@ export function App() {
 
   // AI settings
   const [selectedModel, setSelectedModel] = useState('')
+  const [chatModel, setChatModel] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('ai-novel-writer-chat-model') || ''
+    } catch {
+      return ''
+    }
+  })
   const [washModel, setWashModel] = useState('')
   const [typoModel, setTypoModel] = useState('')
   const [targetWords, setTargetWords] = useState<number>(() => {
@@ -131,7 +147,9 @@ export function App() {
     }
     const ms = data.models || []
     if (ms.length) {
-      setSelectedModel((prev) => (prev && ms.includes(prev) ? prev : pickWriteModel(ms)))
+      const nextWrite = pickWriteModel(ms)
+      setSelectedModel((prev) => (prev && ms.includes(prev) ? prev : nextWrite))
+      setChatModel((prev) => (prev && ms.includes(prev) ? prev : pickChatModel(ms, nextWrite)))
       setWashModel((prev) => (prev && ms.includes(prev) ? prev : pickWashModel(ms)))
       setTypoModel((prev) => (prev && ms.includes(prev) ? prev : ''))
     }
@@ -940,6 +958,15 @@ export function App() {
                   onChangeFacts={setFacts}
                   models={book.models}
                   selectedModel={selectedModel}
+                  chatModel={chatModel}
+                  onSelectChatModel={(m) => {
+                    setChatModel(m)
+                    try {
+                      window.localStorage.setItem('ai-novel-writer-chat-model', m)
+                    } catch {
+                      // ignore
+                    }
+                  }}
                   washModel={washModel}
                   onSelectWashModel={setWashModel}
                   typoModel={typoModel}

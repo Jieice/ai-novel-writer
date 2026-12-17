@@ -122,7 +122,7 @@ export interface SearchHit {
 export interface LocalSlot {
   id: string
   name: string
-  role: 'write' | 'wash'
+  role: 'write' | 'wash' | 'chat'
   port: number
   modelId: string
   profileName: string

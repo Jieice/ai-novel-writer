@@ -50,6 +50,8 @@ interface RightDockProps {
   onChangeFacts: (next: Record<string, unknown>) => void
   models: string[]
   selectedModel: string
+  chatModel: string
+  onSelectChatModel: (m: string) => void
   washModel: string
   onSelectWashModel: (m: string) => void
   typoModel: string
@@ -90,6 +92,8 @@ export function RightDock({
   onChangeFacts,
   models,
   selectedModel,
+  chatModel,
+  onSelectChatModel,
   washModel,
   onSelectWashModel,
   typoModel,
@@ -177,7 +181,8 @@ export function RightDock({
   async function sendChat(textOverride?: string) {
     const text = (textOverride ?? chatInput).trim()
     if (!text || chatBusy) return
-    if (!selectedModel) {
+    const activeChatModel = chatModel || selectedModel
+    if (!activeChatModel) {
       onToast('请先选择或启动模型', true)
       return
     }
@@ -188,13 +193,13 @@ export function RightDock({
     const ctrl = new AbortController()
     chatAbortRef.current = ctrl
     try {
-      const prof = (book.profiles || []).find((p) => p.name === selectedModel)
+      const prof = (book.profiles || []).find((p) => p.name === activeChatModel)
       let acc = ''
       await streamWrite(
         {
           op: 'chat',
           n: book.number,
-          model: selectedModel,
+          model: activeChatModel,
           profileRevision: prof?.revision,
           autoSwap,
           body,
@@ -693,18 +698,42 @@ export function RightDock({
 
         {tab === 'chat' && (
           <div className="flex h-full flex-col gap-2.5">
-            <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-              <span>已自动挂载全书设定、大纲与前文记忆</span>
-              {chatHistory.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setChatHistory([])}
-                  className="underline cursor-pointer"
-                  style={{ color: 'var(--ink-faint)' }}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                <span className="truncate">已自动挂载全书设定、大纲与前文记忆</span>
+                {chatHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setChatHistory([])}
+                    className="shrink-0 underline cursor-pointer"
+                    style={{ color: 'var(--ink-faint)' }}
+                  >
+                    清空对话
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="shrink-0 text-[11px]" style={{ color: 'var(--ink-faint)' }}>
+                  对话模型
+                </span>
+                <select
+                  value={chatModel || selectedModel}
+                  onChange={(e) => onSelectChatModel(e.target.value)}
+                  className="min-w-0 flex-1 rounded-lg border px-2 py-1 text-[11px] outline-none cursor-pointer"
+                  style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--ink)' }}
+                  title="可单独指定极速模型（如 Strata GSQ IQ3），开启显存自动热切后发送即自动切换"
                 >
-                  清空对话
-                </button>
-              )}
+                  {models.length === 0 ? (
+                    <option value="">请先添加模型</option>
+                  ) : (
+                    models.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
             </div>
 
             {chatHistory.length === 0 && (
@@ -746,7 +775,7 @@ export function RightDock({
                   }}
                 >
                   <div className="mb-1 text-[10px] font-semibold" style={{ color: turn.role === 'user' ? 'var(--accent)' : 'var(--ink-faint)' }}>
-                    {turn.role === 'user' ? '我' : `AI 责编（${selectedModel || '模型'}）`}
+                    {turn.role === 'user' ? '我' : `AI 责编（${chatModel || selectedModel || '模型'}）`}
                   </div>
                   <div>{turn.content || (chatBusy && idx === chatHistory.length - 1 ? '思考中…' : '')}</div>
                   {turn.role === 'assistant' && turn.content && !(chatBusy && idx === chatHistory.length - 1) && (

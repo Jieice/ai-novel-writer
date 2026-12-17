@@ -55,17 +55,19 @@ def read_slots() -> list[dict]:
             args = item.get('args', [])
             if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
                 continue
+            role_raw = str(item.get('role') or 'write').strip()
+            role = role_raw if role_raw in ('write', 'wash', 'chat') else 'write'
             result.append({
                 'id': sid,
                 'name': name,
-                'role': 'wash' if item.get('role') == 'wash' else 'write',
+                'role': role,
                 'port': port,
                 'modelId': str(item.get('modelId') or sid).strip(),
                 'profileName': str(item.get('profileName') or name).strip(),
                 'executable': exe,
                 'args': args,
                 'cwd': str(item.get('cwd') or str(Path(exe).parent)),
-                'temperature': float(item.get('temperature', 1.0 if item.get('role') == 'wash' else 0.7)),
+                'temperature': float(item.get('temperature', 1.0 if role == 'wash' else 0.7)),
                 'tokens': int(item.get('tokens', 4096)),
             })
         return result
@@ -97,17 +99,19 @@ def save_slots(slots: list[dict]) -> list[dict]:
         if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
             raise ValueError('启动参数必须是字符串数组')
         seen.add(sid)
+        role_raw = str(item.get('role') or 'write').strip()
+        role = role_raw if role_raw in ('write', 'wash', 'chat') else 'write'
         cleaned.append({
             'id': sid,
             'name': name,
-            'role': 'wash' if item.get('role') == 'wash' else 'write',
+            'role': role,
             'port': port,
             'modelId': str(item.get('modelId') or sid).strip(),
             'profileName': str(item.get('profileName') or name).strip(),
             'executable': exe,
             'args': args,
             'cwd': str(item.get('cwd') or str(Path(exe).parent)),
-            'temperature': float(item.get('temperature', 1.0 if item.get('role') == 'wash' else 0.7)),
+            'temperature': float(item.get('temperature', 1.0 if role == 'wash' else 0.7)),
             'tokens': int(item.get('tokens', 4096)),
         })
     path = config_path()
@@ -238,8 +242,23 @@ def query_gpu() -> dict | None:
     return None
 
 
+def _kill_pid_tree_windows(pid: int):
+    if sys.platform != 'win32' or not pid:
+        return
+    try:
+        subprocess.run(
+            ['taskkill', '/F', '/T', '/PID', str(int(pid))],
+            timeout=6,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except Exception:
+        pass
+
+
 def _kill_port_listener_windows(port: int):
-    """仅当端口监听进程是已知本地推理服务时才终止，避免误杀无关程序。"""
+    """仅当端口监听进程是已知本地推理服务时才终止（含子进程树），避免误杀无关程序。"""
     if sys.platform != 'win32':
         return
     try:
@@ -247,14 +266,14 @@ def _kill_port_listener_windows(port: int):
             f"$conns = Get-NetTCPConnection -LocalPort {int(port)} -State Listen -ErrorAction SilentlyContinue; "
             "foreach ($c in $conns) { "
             "  $p = Get-CimInstance Win32_Process -Filter \"ProcessId=$($c.OwningProcess)\" -ErrorAction SilentlyContinue; "
-            "  if ($p -and ($p.Name -match 'llama-server|python|strata' -or $p.CommandLine -match 'exl3_openai_server|humanize_sidecar|llama-server')) { "
-            "    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue "
+            "  if ($p -and ($p.Name -match 'llama-server|python|strata' -or $p.CommandLine -match 'exl3_openai_server|humanize_sidecar|llama-server|serve\\.server|strata')) { "
+            "    Start-Process -FilePath 'taskkill.exe' -ArgumentList \"/F /T /PID $($p.ProcessId)\" -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue "
             "  } "
             "}"
         )
         subprocess.run(
             ['powershell', '-NoProfile', '-NonInteractive', '-Command', ps],
-            timeout=8,
+            timeout=10,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW,
@@ -268,6 +287,8 @@ def _stop_slot_locked(slot: dict):
     proc = _PROCS.pop(sid, None)
     log_f = _LOG_FILES.pop(sid, None)
     if proc is not None and proc.poll() is None:
+        if sys.platform == 'win32':
+            _kill_pid_tree_windows(proc.pid)
         try:
             proc.terminate()
             proc.wait(timeout=5)

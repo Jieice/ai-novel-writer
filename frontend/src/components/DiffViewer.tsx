@@ -75,7 +75,7 @@ export function DiffViewer({ pending, streaming, onAccept, onReject }: DiffViewe
             {streaming
               ? proposedWords > 0
                 ? `${proposedWords} 字${liveSpeed ? ` · ${liveSpeed} 字/秒` : ''}`
-                : '思考中…'
+                : `读提示词 / 思考中 ${elapsedSec.toFixed(1)}s`
               : pending.kind === 'continue'
                 ? `+${proposedWords} 字`
                 : `${wordDelta >= 0 ? '+' : ''}${wordDelta} 字`}
@@ -141,7 +141,7 @@ export function DiffViewer({ pending, streaming, onAccept, onReject }: DiffViewe
       >
         {streaming && !pending.proposed ? (
           <span className="text-sm font-sans" style={{ color: 'var(--ink-muted)' }}>
-            模型正在连接并构思正文（支持实时逐字输出）…
+            模型正在读取前文提示词并构思正文（已等待 {elapsedSec.toFixed(1)} 秒，可在右上角 Monitor 查看实时 Prefill / 思考进度）…
           </span>
         ) : streaming || pending.kind === 'continue' || viewMode === 'clean' ? (
           <span>
