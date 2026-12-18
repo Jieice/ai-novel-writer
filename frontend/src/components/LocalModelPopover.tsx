@@ -32,7 +32,9 @@ export function LocalModelPopover({
     ? slots.find((s) => s.id === status.startingSlotId) || null
     : null
   const isSwitching = Boolean(busyId || status?.switching)
-  const hasError = Boolean(!isSwitching && !activeSlot && status?.lastError)
+  const locked = isSwitching || !!status?.task || !!status?.queued
+  const occupied = slots.some((s) => s.listening && !s.ready)
+  const hasError = Boolean(!isSwitching && !activeSlot && (occupied || status?.lastError))
   const gpu = status?.gpu || null
   const vramPct = gpu && gpu.totalMiB > 0 ? Math.min(100, Math.round((gpu.usedMiB / gpu.totalMiB) * 100)) : 0
 
@@ -65,7 +67,7 @@ export function LocalModelPopover({
 
   async function handleStart(slot: LocalSlot) {
     setBusyId(slot.id)
-    onToast(`正在热切到「${slot.name}」（自动先卸载其他显存模型）…`)
+    onToast(`正在热切到「${slot.name}」（先卸载本应用启动的其他模型）…`)
     try {
       const st = await postBook<LocalStatus>({ op: 'local_start', n: chapterNumber, id: slot.id })
       onStatusUpdated(st, st.profiles, st.models)
@@ -82,7 +84,7 @@ export function LocalModelPopover({
     try {
       const st = await postBook<LocalStatus>({ op: 'local_stop', n: chapterNumber, id })
       onStatusUpdated(st)
-      onToast(id ? '已卸载该模型并释放显存' : '已卸载全部本地模型，显存已释放')
+      onToast(id ? '已卸载该模型并释放显存' : '已卸载本应用启动的模型')
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true)
     } finally {
@@ -119,7 +121,7 @@ export function LocalModelPopover({
         modelId: 'local-model',
         profileName: '自定义本地模型',
         executable: 'C:\\path\\to\\llama-server.exe',
-        args: ['-m', 'C:\\path\\to\\model.gguf', '--host', '127.0.0.1', '--port', '18080', '-ngl', '99'],
+        args: ['-m', 'C:\\path\\to\\model.gguf', '--alias', 'local-model', '--host', '127.0.0.1', '--port', '18080', '-ngl', '99'],
         cwd: 'C:\\path\\to',
         temperature: 0.7,
         tokens: 4096,
@@ -167,19 +169,10 @@ export function LocalModelPopover({
         />
         <span className="max-w-[140px] truncate">
           {isSwitching
-            ? startingSlot?.role === 'wash'
-              ? '启动 4B 中…'
-              : startingSlot
-                ? '启动 30B 中…'
-                : '热切中…'
-            : activeSlot
-              ? activeSlot.role === 'wash'
-                ? '4B 就绪'
-                : '30B 就绪'
-              : hasError
-                ? '模型异常'
-                : '本机待机'}
+            ? startingSlot ? (status.phase || '启动中') + ' ' + (status.elapsed || 0) + ' 秒' : '切换中…'
+            : status.task ? status.task + '中' : activeSlot ? '就绪 · ' + activeSlot.name : occupied ? '端口已占用' : hasError ? '模型异常' : '本机待机'}
         </span>
+        {!!status.queued && <span className="shrink-0">排队 {status.queued}</span>}
         {gpu && (
           <span className="hidden text-[10px] opacity-80 xl:inline tabular-nums">
             {(gpu.usedMiB / 1024).toFixed(1)}/{(gpu.totalMiB / 1024).toFixed(0)}G
@@ -209,7 +202,7 @@ export function LocalModelPopover({
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div
-            className="absolute right-0 top-10 z-50 w-[360px] rounded-2xl border p-3.5 space-y-3"
+            className="absolute right-0 top-10 z-50 w-[360px] max-h-[80vh] overflow-auto rounded-2xl border p-3.5 space-y-3"
             style={{
               background: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
@@ -266,6 +259,16 @@ export function LocalModelPopover({
               </div>
             )}
 
+            <div className="space-y-1 text-xs" role="status">
+              <div className="flex justify-between gap-2">
+                <b>{status.task || (activeSlot ? '模型就绪' : '本机待机')}</b>
+                <span>{status.queued ? status.queued + ' 项排队中' : '暂无排队任务'}</span>
+              </div>
+              {startingSlot && <p>{status.phase} · {startingSlot.name} · {status.elapsed} 秒</p>}
+              {gpu && <p style={{ color: 'var(--ink-muted)' }}>空闲显存 {(gpu.freeMiB / 1024).toFixed(2)} GiB{Object.keys(status.minFreeMiB || {}).length > 0 && ' · 已启用启动前显存检查'}</p>}
+              {status.lastError && <p className="break-words" style={{ color: 'var(--danger)' }}>{status.lastError}</p>}
+            </div>
+
             {/* Auto Hot-Swap Toggle */}
             <label
               className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs cursor-pointer"
@@ -277,9 +280,9 @@ export function LocalModelPopover({
               <div className="flex items-center gap-2 min-w-0">
                 <Zap className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
                 <div>
-                  <div className="font-medium">写作 / 洗稿自动热切显存</div>
+                  <div className="font-medium">写作、灵感聊与洗稿自动切换</div>
                   <div className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-                    点洗稿自动卸 30B 起 4B (GPU)，点续写自动切回 30B
+                    只卸载本应用启动的模型，外部服务仍会占用显存
                   </div>
                 </div>
               </div>
@@ -319,13 +322,16 @@ export function LocalModelPopover({
                             {slot.name}
                           </div>
                           <div className="mt-0.5 text-[10px] truncate" style={{ color: 'var(--ink-muted)' }}>
-                            127.0.0.1:{slot.port} · {slot.ready ? 'GPU 已就绪' : slot.installed ? '待机（零显存）' : '路径缺失'}
+                            127.0.0.1:{slot.port} · {slot.ready ? (slot.managed ? '已就绪' : '已就绪（外部服务）') : slot.listening ? (slot.managed ? '加载中' : '外部服务占用，模型未确认') : slot.installed ? '待机' : '路径缺失'}
                           </div>
+                          {!!status.minFreeMiB?.[slot.modelId] && <div className="mt-1 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                            启动前需空闲 {(status.minFreeMiB[slot.modelId] / 1024).toFixed(2)} GiB
+                          </div>}
                         </div>
-                        {slot.ready ? (
+                        {slot.listening && !slot.managed ? null : slot.ready ? (
                           <button
                             type="button"
-                            disabled={!!busyId}
+                            disabled={locked}
                             onClick={() => handleStop(slot.id)}
                             className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-45"
                             style={{ borderColor: 'var(--border)', background: 'var(--bg-elevated)', color: 'var(--danger)' }}
@@ -336,7 +342,7 @@ export function LocalModelPopover({
                         ) : (
                           <button
                             type="button"
-                            disabled={!!busyId || !slot.installed}
+                            disabled={locked || !slot.installed}
                             onClick={() => handleStart(slot)}
                             className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
                             style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
@@ -372,16 +378,16 @@ export function LocalModelPopover({
                       </button>
                     )}
                   </div>
-                  {activeSlot && (
+                  {slots.some((s) => s.managed) && (
                     <button
                       type="button"
-                      disabled={!!busyId}
+                      disabled={locked}
                       onClick={() => handleStop()}
                       className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer"
                       style={{ borderColor: 'var(--danger)', color: 'var(--danger)', background: 'var(--danger-soft)' }}
                     >
                       <Trash2 className="h-3 w-3" />
-                      全部卸载释放显存
+                      卸载应用启动的模型
                     </button>
                   )}
                 </div>

@@ -23,6 +23,7 @@ import {
   Copy,
 } from 'lucide-react'
 import type { BookState, CheckResult, SearchHit, SuggestRow } from '../types'
+import { directAction, parseSuggestion, type ChatAction } from '../chatActions'
 import { postBook, streamWrite } from '../api'
 
 export type DockTab = 'ai' | 'chat' | 'memory' | 'check' | 'history'
@@ -37,6 +38,11 @@ interface StylePreset {
 interface ChatTurn {
   role: 'user' | 'assistant'
   content: string
+  model?: string
+  action?: ChatAction
+  chapter?: number
+  local?: boolean
+  saved?: boolean
 }
 
 const POLISH_MODES = ['保持原风格', '减少套话', '调整节奏', '人物对白'] as const
@@ -52,6 +58,9 @@ interface RightDockProps {
   selectedModel: string
   chatModel: string
   onSelectChatModel: (m: string) => void
+  onChatAction: (action: ChatAction) => Promise<void>
+  onChatEnd: () => void
+  actionBlocked: boolean
   washModel: string
   onSelectWashModel: (m: string) => void
   typoModel: string
@@ -65,7 +74,6 @@ interface RightDockProps {
   autoSwap: boolean
   busy: boolean
   onRunHumanize: () => void
-  onContinueWithIdea: (idea: string) => void
   searchQuery: string
   onSearchQueryChange: (q: string) => void
   onSelectChapter: (n: number) => void
@@ -93,7 +101,7 @@ export function RightDock({
   models,
   selectedModel,
   chatModel,
-  onSelectChatModel,
+  onSelectChatModel, onChatAction, onChatEnd, actionBlocked,
   washModel,
   onSelectWashModel,
   typoModel,
@@ -107,7 +115,6 @@ export function RightDock({
   autoSwap,
   busy,
   onRunHumanize,
-  onContinueWithIdea,
   searchQuery,
   onSearchQueryChange,
   onSelectChapter,
@@ -144,6 +151,8 @@ export function RightDock({
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([])
   const [chatInput, setChatInput] = useState('')
   const [chatBusy, setChatBusy] = useState(false)
+  const chatList = useRef<HTMLDivElement>(null)
+  const [acting, setActing] = useState(false)
   const chatAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -157,6 +166,7 @@ export function RightDock({
       .catch(() => {})
     return () => {
       active = false
+      chatAbortRef.current?.abort()
     }
   }, [book.title])
 
@@ -178,16 +188,67 @@ export function RightDock({
     }
   }
 
+  useEffect(() => {
+    const list = chatList.current
+    if (tab === 'chat' && list) list.scrollTop = list.scrollHeight
+  }, [chatHistory, tab])
+
+  async function execute(action: ChatAction, chapter = book.number, source?: ChatTurn) {
+    if (actionBlocked || chatBusy || acting) return onToast('请先完成当前任务或处理候选稿', true)
+    if (chapter !== book.number) return onToast('请先回到第 ' + chapter + ' 章再使用这条建议', true)
+    const { name, text } = action
+    setActing(true)
+    try {
+      const request = { bookId: book.bookId, n: book.number }
+      if (name === '搜索资料' || name === '搜索正文') {
+        let content = ''
+        if (name === '搜索资料') {
+          const { hits } = await postBook<{ hits: { name: string; paragraph: number; text: string }[] }>({
+            ...request, op: 'knowledge_search', query: text,
+          })
+          content = hits.map(h => h.name + ' · 第 ' + h.paragraph + ' 段\n' + h.text).join('\n\n')
+        } else {
+          const { hits } = await postBook<{ hits: SearchHit[] }>({ ...request, op: 'search', whole: true, query: text })
+          content = hits.map(h => '第 ' + (h.chapter || h.n) + ' 章\n' + h.excerpt).join('\n\n')
+        }
+        setChatHistory(prev => [...prev, { role: 'assistant', local: true, content: '搜索「' + text + '」\n' + (content || '没有找到匹配内容。') }])
+      } else if (name === '存为素材') {
+        await postBook({ ...request, op: 'material_save', kind: '灵感', title: text.split('\n')[0].slice(0, 40), tags: '灵感聊', content: text })
+        if (source) setChatHistory(prev => prev.map(t => t === source ? { ...t, saved: true } : t))
+        onToast('已保存到本书素材库')
+      } else if (name === '查错') {
+        onTabChange('check')
+        await runCheck()
+      } else if (name === '提取记忆' || name === '记忆') {
+        onTabChange('memory')
+        if (name === '提取记忆') await runSuggest()
+      } else if (name === '洗稿面板') onTabChange('ai')
+      else await onChatAction(action)
+    } catch (err) { onToast((err as Error).message, true) }
+    finally { setActing(false) }
+  }
+
   async function sendChat(textOverride?: string) {
     const text = (textOverride ?? chatInput).trim()
-    if (!text || chatBusy) return
+    if (!text || chatBusy || acting || chatAbortRef.current) return
+    const previous = [...chatHistory].reverse().find(t => t.role === 'assistant' && !t.local)
+    const command = directAction(text, previous?.content || '')
+    if (command) {
+      if (actionBlocked || acting) return onToast('请先完成当前任务或处理候选稿', true)
+      const source = command.text === previous?.content ? previous : undefined
+      if (command.name === '存为素材' && source?.saved) return onToast('这条灵感已保存')
+      setChatInput('')
+      await execute(command, book.number, source)
+      return
+    }
     const activeChatModel = chatModel || selectedModel
     if (!activeChatModel) {
-      onToast('请先选择或启动模型', true)
+      onToast('自由对话需要先配置模型，输入的内容已保留', true)
+      await onChatAction({ name: '模型设置', text: '' })
       return
     }
     const nextHistory: ChatTurn[] = [...chatHistory, { role: 'user', content: text }]
-    setChatHistory([...nextHistory, { role: 'assistant', content: '' }])
+    setChatHistory([...nextHistory, { role: 'assistant', content: '', model: activeChatModel }])
     setChatInput('')
     setChatBusy(true)
     const ctrl = new AbortController()
@@ -197,31 +258,37 @@ export function RightDock({
       let acc = ''
       await streamWrite(
         {
-          op: 'chat',
+          op: 'chat', bookId: book.bookId, revision: book.revision, workbench: true,
           n: book.number,
           model: activeChatModel,
           profileRevision: prof?.revision,
           autoSwap,
           body,
           storyline: book.storyline || '主线',
-          messages: nextHistory,
+          messages: nextHistory.filter(turn => !turn.local).map(({ role, content }) => ({ role, content })),
         },
         (chunk) => {
+          if (ctrl.signal.aborted) return
           acc += chunk
           setChatHistory((prev) => {
             const copy = [...prev]
-            if (copy.length > 0) copy[copy.length - 1] = { role: 'assistant', content: acc }
+            if (copy.length > 0) copy[copy.length - 1] = { role: 'assistant', content: acc.split('<action>')[0], model: activeChatModel }
             return copy
           })
         },
         ctrl.signal,
       )
+      if (!ctrl.signal.aborted) {
+        const reply = parseSuggestion(acc)
+        setChatHistory([...nextHistory, { role: 'assistant', model: activeChatModel, chapter: book.number, ...reply }])
+      }
     } catch (err) {
-      if ((err as Error).name !== 'AbortError') {
+      if (!ctrl.signal.aborted && (err as Error).name !== 'AbortError') {
         onToast(err instanceof Error ? err.message : String(err), true)
         setChatHistory(nextHistory)
       }
     } finally {
+      if (!ctrl.signal.aborted) onChatEnd()
       chatAbortRef.current = null
       setChatBusy(false)
     }
@@ -252,7 +319,7 @@ export function RightDock({
     try {
       const prof = (book.profiles || []).find((p) => p.name === selectedModel)
       const res = await postBook<{ rows?: SuggestRow[]; base?: number }>({
-        op: 'suggest',
+        op: 'suggest', bookId: book.bookId,
         n: book.number,
         body,
         revision: book.revision,
@@ -319,7 +386,7 @@ export function RightDock({
     setCheckLoading(true)
     try {
       const res = await postBook<CheckResult>({
-        op: 'check',
+        op: 'check', bookId: book.bookId,
         n: book.number,
         body,
         facts,
@@ -450,7 +517,7 @@ export function RightDock({
               <div className="space-y-2">
                 <label className="block space-y-1">
                   <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    第一轮：专用洗稿模型（推荐本地 18082 的 4B）
+                    第一轮洗稿模型（可与写作共用）
                   </span>
                   <select
                     value={washModel}
@@ -480,7 +547,7 @@ export function RightDock({
                     className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none cursor-pointer"
                     style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
                   >
-                    <option value="">不开启第二轮校对（仅 4B 洗稿）</option>
+                    <option value="">不开启第二轮校对（仅洗稿）</option>
                     {models.map((m) => (
                       <option key={m} value={m}>
                         {m}
@@ -700,11 +767,14 @@ export function RightDock({
           <div className="flex h-full flex-col gap-2.5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                <span className="truncate">已自动挂载全书设定、大纲与前文记忆</span>
+                <span className="truncate">已接入本书设定、大纲与前文记忆</span>
                 {chatHistory.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setChatHistory([])}
+                    onClick={() => {
+                      chatAbortRef.current?.abort()
+                      setChatHistory([])
+                    }}
                     className="shrink-0 underline cursor-pointer"
                     style={{ color: 'var(--ink-faint)' }}
                   >
@@ -717,11 +787,12 @@ export function RightDock({
                   对话模型
                 </span>
                 <select
+                  aria-label="对话模型"
                   value={chatModel || selectedModel}
                   onChange={(e) => onSelectChatModel(e.target.value)}
                   className="min-w-0 flex-1 rounded-lg border px-2 py-1 text-[11px] outline-none cursor-pointer"
                   style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--ink)' }}
-                  title="可单独指定极速模型（如 Strata GSQ IQ3），开启显存自动热切后发送即自动切换"
+                  title="可与写作共用一个模型，也可单独选择对话模型"
                 >
                   {models.length === 0 ? (
                     <option value="">请先添加模型</option>
@@ -736,17 +807,31 @@ export function RightDock({
               </div>
             </div>
 
-            {chatHistory.length === 0 && (
+            {models.length === 0 && (
+              <div className="rounded-xl border p-3 space-y-2 text-xs" style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)' }}>
+                <p className="font-semibold">现在就能离线写作</p>
+                <p className="leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+                  试试「打开大纲」或「搜索正文 灯塔」。想聊剧情、续写或润色，接入一个本地或云端模型即可。
+                </p>
+                <button type="button" disabled={actionBlocked || acting}
+                  onClick={() => void onChatAction({ name: '模型设置', text: '' })}
+                  className="rounded-lg px-3 py-1.5 font-medium cursor-pointer disabled:opacity-45"
+                  style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>
+                  配置模型
+                </button>
+              </div>
+            )}
+            {models.length > 0 && chatHistory.length === 0 && (
               <div
                 className="rounded-xl border p-3 space-y-2"
                 style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)' }}
               >
-                <div className="text-xs font-semibold">卡文了？和懂全书的 AI 责编聊两句</div>
+                <div className="text-xs font-semibold">聊剧情，也可以直接操作工作台</div>
                 <div className="flex flex-wrap gap-1.5">
                   {[
                     `帮我想 3 个第 ${book.number} 章的强悬念反转钩子`,
                     '分析一下本章人物动机有没有漏洞',
-                    '前面的伏笔怎么在这一章自然呼应？',
+                    '打开大纲', '打开连写', '打开知识库', '本章查错',
                   ].map((q) => (
                     <button
                       key={q}
@@ -763,7 +848,7 @@ export function RightDock({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
+            <div ref={chatList} className="min-h-0 flex-1 overflow-y-auto space-y-2.5 pr-0.5">
               {chatHistory.map((turn, idx) => (
                 <div
                   key={idx}
@@ -775,11 +860,19 @@ export function RightDock({
                   }}
                 >
                   <div className="mb-1 text-[10px] font-semibold" style={{ color: turn.role === 'user' ? 'var(--accent)' : 'var(--ink-faint)' }}>
-                    {turn.role === 'user' ? '我' : `AI 责编（${chatModel || selectedModel || '模型'}）`}
+                    {turn.role === 'user' ? '我' : turn.local ? '本书搜索 · 结果仅在本机显示' : `AI 责编（${turn.model || '模型'}）`}
                   </div>
                   <div>{turn.content || (chatBusy && idx === chatHistory.length - 1 ? '思考中…' : '')}</div>
-                  {turn.role === 'assistant' && turn.content && !(chatBusy && idx === chatHistory.length - 1) && (
-                    <div className="mt-2 flex items-center gap-1.5 border-t pt-1.5" style={{ borderColor: 'var(--border)' }}>
+                  {turn.action && <div className="work-tools work-card mt-2 space-y-2">
+                    <b>{turn.saved ? '已存入本书素材库' : '操作建议 · ' + turn.action.name}</b>
+                    {turn.action.text && <p className="max-h-40 overflow-auto">{turn.action.text}</p>}
+                    {!turn.saved && <button className="primary" disabled={acting || actionBlocked || chatBusy || turn.chapter !== book.number}
+                      onClick={() => void execute(turn.action!, turn.chapter, turn)}>
+                      {turn.chapter !== book.number ? '请回到第 ' + turn.chapter + ' 章' : '执行' + turn.action.name}
+                    </button>}
+                  </div>}
+                  {turn.role === 'assistant' && !turn.local && turn.content && !(chatBusy && idx === chatHistory.length - 1) && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t pt-1.5" style={{ borderColor: 'var(--border)' }}>
                       <button
                         type="button"
                         onClick={() => {
@@ -790,9 +883,18 @@ export function RightDock({
                       >
                         <Copy className="h-2.5 w-2.5" /> 复制
                       </button>
-                      <button
+                      {turn.action?.name !== '存为素材' && <button
                         type="button"
-                        onClick={() => onContinueWithIdea(turn.content.slice(0, 600))}
+                        disabled={turn.saved || chatBusy || acting || actionBlocked}
+                        onClick={() => void execute({ name: '存为素材', text: turn.content }, book.number, turn)}
+                        className="rounded border px-2 py-0.5 text-[10px] cursor-pointer"
+                      >{turn.saved ? '已存入本书素材库' : '存为素材'}</button>}
+                      <button type="button" disabled={chatBusy || acting || actionBlocked}
+                        onClick={() => void execute({ name: '规划大纲', text: turn.content })}
+                        className="rounded border px-2 py-0.5 text-[10px] cursor-pointer"
+                      >转为大纲</button>
+                      <button type="button" disabled={chatBusy || acting || actionBlocked}
+                        onClick={() => void execute({ name: '续写', text: turn.content })}
                         className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
                         style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
                       >
@@ -815,7 +917,8 @@ export function RightDock({
                     void sendChat()
                   }
                 }}
-                placeholder="问剧情、聊脑洞、问人物关系… (Enter 发送)"
+                autoFocus
+                placeholder="问剧情，或输入「搜索正文 灯塔」「续写：夜雨来袭」"
                 className="flex-1 resize-none rounded-xl border p-2 text-xs outline-none"
                 style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--ink)' }}
               />
@@ -832,7 +935,7 @@ export function RightDock({
               ) : (
                 <button
                   type="button"
-                  disabled={!chatInput.trim()}
+                  disabled={!chatInput.trim() || acting}
                   onClick={() => void sendChat()}
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl cursor-pointer disabled:opacity-40"
                   style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}

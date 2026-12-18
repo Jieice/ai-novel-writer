@@ -13,11 +13,10 @@ interface ModelSettingsModalProps {
 }
 
 const PRESETS = [
-  { label: '本地主写作 (18080)', name: '本地主写作', url: 'http://127.0.0.1:18080/v1', model: 'local', temperature: 0.7, tokens: 4096 },
-  { label: '本地去AI洗稿 4B (18082)', name: '去AI味4B', url: 'http://127.0.0.1:18082/v1', model: 'novel-humanize-4b', temperature: 1.0, tokens: 4096 },
-  { label: 'LM Studio', name: 'LMStudio', url: 'http://127.0.0.1:1234/v1', model: 'local-model', temperature: 0.7, tokens: 4096 },
-  { label: 'Ollama', name: 'Ollama', url: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b', temperature: 0.7, tokens: 4096 },
-  { label: 'DeepSeek', name: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat', temperature: 0.7, tokens: 4096 },
+  { label: 'llama.cpp', name: 'llama.cpp', url: 'http://127.0.0.1:8080/v1', model: '', temperature: 0.7, tokens: 4096 },
+  { label: 'LM Studio', name: 'LMStudio', url: 'http://127.0.0.1:1234/v1', model: '', temperature: 0.7, tokens: 4096 },
+  { label: 'Ollama', name: 'Ollama', url: 'http://127.0.0.1:11434/v1', model: '', temperature: 0.7, tokens: 4096 },
+  { label: 'DeepSeek', name: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: '', temperature: 0.7, tokens: 4096 },
 ]
 
 export function ModelSettingsModal({
@@ -30,7 +29,7 @@ export function ModelSettingsModal({
 }: ModelSettingsModalProps) {
   const [editing, setEditing] = useState<string | null>(null)
   const [name, setName] = useState('')
-  const [url, setUrl] = useState('http://127.0.0.1:18080/v1')
+  const [url, setUrl] = useState('')
   const [model, setModel] = useState('')
   const [key, setKey] = useState('')
   const [temperature, setTemperature] = useState(0.7)
@@ -55,7 +54,7 @@ export function ModelSettingsModal({
   function startNew(preset?: (typeof PRESETS)[number]) {
     setEditing(null)
     setName(preset?.name || '')
-    setUrl(preset?.url || 'http://127.0.0.1:18080/v1')
+    setUrl(preset?.url || '')
     setModel(preset?.model || '')
     setKey('')
     setTemperature(preset?.temperature ?? 0.7)
@@ -146,11 +145,12 @@ export function ModelSettingsModal({
           <div>
             <h3 className="text-sm font-semibold">模型接口设置</h3>
             <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-              兼容任意 OpenAI Chat Completions 接口（本地 llama.cpp / LM Studio / Ollama / DeepSeek / 云端中转）
+              支持兼容 Chat Completions 的接口。一个模型就能用于对话和写作。
             </p>
           </div>
           <button
             type="button"
+            aria-label="关闭模型设置"
             onClick={onClose}
             className="rounded-lg p-1.5 cursor-pointer hover:opacity-75"
             style={{ color: 'var(--ink-muted)' }}
@@ -214,7 +214,7 @@ export function ModelSettingsModal({
               })}
               {profiles.length === 0 && (
                 <p className="py-3 text-center text-xs" style={{ color: 'var(--ink-faint)' }}>
-                  点右侧快捷预设一键填入
+                  可选下方模板填入示例地址。使用本地模型前，请先启动服务，再核对地址和模型 ID。
                 </p>
               )}
             </div>
@@ -247,7 +247,7 @@ export function ModelSettingsModal({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如：主写作 / 去AI味4B"
+                placeholder="例如，主笔"
                 className="w-full rounded-lg border px-3 py-1.5 text-xs outline-none"
                 style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
               />
@@ -259,7 +259,7 @@ export function ModelSettingsModal({
                 type="text"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="http://127.0.0.1:18080/v1"
+                placeholder="https://example.com/v1"
                 className="w-full rounded-lg border px-3 py-1.5 text-xs outline-none"
                 style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
               />
@@ -271,7 +271,7 @@ export function ModelSettingsModal({
                 type="text"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder="例如：novel-humanize-4b / deepseek-chat"
+                placeholder="填写服务提供的模型 ID"
                 className="w-full rounded-lg border px-3 py-1.5 text-xs outline-none"
                 style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink)' }}
               />

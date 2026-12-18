@@ -5,6 +5,7 @@ import re
 import uuid
 
 import memory as m
+import outline
 import model_api as ai
 
 
@@ -219,9 +220,27 @@ def _extracted_memory_seed(root: Path) -> dict:
     return {'characters': chars, 'relationships': rels, 'foreshadows': foreshadows}
 
 
+def _parse_for_edit(raw):
+    if raw is None:
+        return _normalize(None)
+    try:
+        data = json.loads(raw.decode('utf-8-sig'))
+    except (ValueError, RecursionError):
+        raise ValueError('设定集文件损坏，请先修复或恢复备份') from None
+    if not isinstance(data, dict) or not isinstance(data.get('world', {}), dict):
+        raise ValueError('设定集格式错误，请先核对原文件')
+    for key in EMPTY_BIBLE.keys() - {'world'}:
+        entries = data.get(key, [])
+        if not isinstance(entries, list) or any(not isinstance(item, dict) for item in entries):
+            raise ValueError('设定集格式错误，请先核对原文件')
+    return _normalize(data)
+
+
 def load(root: Path) -> dict:
+    raw = m.read_bytes(root / BIBLE_REL)
     return {
-        'bible': read_bible(root),
+        'base': outline.revision(raw),
+        'bible': _parse_for_edit(raw),
         'extracted': _extracted_memory_seed(root),
     }
 
@@ -233,10 +252,14 @@ def save(root: Path, data: dict) -> dict:
     cleaned = _normalize(bible_in)
     path = root / BIBLE_REL
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix('.json.tmp')
-    tmp.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2), encoding='utf-8')
-    tmp.replace(path)
-    return {'bible': cleaned, 'extracted': _extracted_memory_seed(root)}
+    with m.database(root):
+        before = m.read_bytes(path)
+        if 'base' in data and data['base'] != outline.revision(before):
+            raise ValueError('设定集已被修改，请重新打开核对')
+        _parse_for_edit(before)
+        raw = json.dumps(cleaned, ensure_ascii=False, indent=2).encode('utf8')
+        m.replace_bytes(path, raw, before)
+    return {'bible': cleaned, 'base': outline.revision(raw), 'extracted': _extracted_memory_seed(root)}
 
 
 def prompt_summary(root: Path) -> dict | None:

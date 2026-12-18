@@ -306,7 +306,12 @@ def record(db, n, text, facts):
     old = db.execute('SELECT * FROM versions WHERE n=? ORDER BY id DESC LIMIT 1', (n,)).fetchone()
     if old and old['body'] == text and old['facts'] == encoded:
         return old['id']
-    return db.execute('INSERT INTO versions(n,body,facts) VALUES(?,?,?)', (n, text, encoded)).lastrowid
+    # 删除末章后 SQLite 可能复用旧行号，旧窗口和连写任务仍会持有该版本号。
+    from book_notebook import fetch
+    _, floor = fetch(db, 'deleted_version')
+    return db.execute('''INSERT INTO versions(id,n,body,facts)
+                       VALUES(max((SELECT coalesce(max(id),0) FROM versions),?)+1,?,?,?)''',
+                      (floor or 0, n, text, encoded)).lastrowid
 
 
 def latest_revision(db, n):
@@ -314,7 +319,7 @@ def latest_revision(db, n):
 
 
 def save(root, n, facts=None, *, body=None, revision=None, restore=None, expected=None,
-         expected_revision=None):
+         expected_revision=None, checkpoint=None):
     with database(root) as db:
         if revision == 0 and restore is None:
             folder = root / '正文卷'
@@ -350,6 +355,9 @@ def save(root, n, facts=None, *, body=None, revision=None, restore=None, expecte
         if disk is not None or db.execute('SELECT 1 FROM versions LIMIT 1').fetchone():
             pack(root, automatic=True)
         version = record(db, n, text, facts)
+        # 连写进度与正文版本共用事务，崩溃恢复后不会重复写已完成的章节。
+        if checkpoint is not None:
+            checkpoint(db, version)
         report = overview(db)
         changes = [(path, original, text.encode('utf8'))] if text != disk else []
         publish_memory(root, db, report, changes)

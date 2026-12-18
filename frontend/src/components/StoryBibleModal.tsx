@@ -31,6 +31,7 @@ type BibleTab = 'world' | 'characters' | 'factions' | 'relationships' | 'foresha
 
 interface StoryBibleModalProps {
   open: boolean
+  bookId: string
   bookTitle: string
   currentChapter: number
   selectedModel: string
@@ -62,6 +63,7 @@ const ROLE_COLORS: Record<string, { bg: string; fg: string }> = {
 
 export function StoryBibleModal({
   open,
+  bookId,
   bookTitle,
   currentChapter,
   selectedModel,
@@ -71,6 +73,7 @@ export function StoryBibleModal({
   onToast,
 }: StoryBibleModalProps) {
   const [tab, setTab] = useState<BibleTab>('characters')
+  const base = useRef<string | undefined>(undefined)
   const [bible, setBible] = useState<StoryBible>(EMPTY_BIBLE)
   const [extracted, setExtracted] = useState<{
     characters: Array<Omit<BibleCharacter, 'id'>>
@@ -106,26 +109,34 @@ export function StoryBibleModal({
     if (!open) return
     let active = true
     setLoading(true)
-    postBook<{ bible: StoryBible; extracted: typeof extracted }>({ op: 'bible_load', n: 0 })
+    base.current = undefined
+    postBook<{ base: string; bible: StoryBible; extracted: typeof extracted }>({ op: 'bible_load', bookId, n: 0 })
       .then((res) => {
         if (!active) return
+        base.current = res.base
         setBible(res.bible || EMPTY_BIBLE)
         setExtracted(res.extracted || { characters: [], relationships: [], foreshadows: [] })
       })
-      .catch((err) => onToast(err instanceof Error ? err.message : String(err), true))
+      .catch((err) => {
+        if (!active) return
+        onToast(err instanceof Error ? err.message : String(err), true)
+        onClose()
+      })
       .finally(() => {
         if (active) setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [open])
+  }, [open, bookId])
 
   async function persist(next: StoryBible, msg = '设定集已保存（AI 续写时自动生效）') {
+    if (base.current === undefined) return onToast('请等待设定集加载完成', true)
     setBible(next)
     setSaving(true)
     try {
-      const res = await postBook<{ bible: StoryBible }>({ op: 'bible_save', n: 0, bible: next })
+      const res = await postBook<{ base: string; bible: StoryBible }>({ op: 'bible_save', bookId, n: 0, bible: next, base: base.current })
+      base.current = res.base
       setBible(res.bible)
       if (msg) onToast(msg)
     } catch (err) {
@@ -143,7 +154,7 @@ export function StoryBibleModal({
     setGenerating(kind)
     try {
       const res = await postBook<{ kind: string; generated: unknown }>({
-        op: 'bible_generate',
+        op: 'bible_generate', bookId,
         n: currentChapter,
         kind,
         prompt: aiPrompt.trim(),

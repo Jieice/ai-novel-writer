@@ -79,7 +79,7 @@ def run_app(browser_mode=False):
     url = f'http://127.0.0.1:{server.server_port}/'
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    # 启动软件时默认在后台拉起本机主写作模型（如 30B），无需每次手动点启动
+    # 优先预热灵感聊，写作和洗稿按需切换。
     Thread(target=local_runner.auto_start_default, daemon=True).start()
 
     try:
@@ -157,6 +157,15 @@ def self_test():
             entries = shelf.entries()
             if len(entries) != 1 or entries[0][3:5] != (1, 4):
                 raise ValueError('书架进度错误')
+            # 在便携包内验证连写、导入和写作工具均可访问，不请求模型。
+            current = post(dict(op='batch_status', bookId=created['bookId']))['current']
+            if len(current) != 1 or current[0]['id'] != saved['revision']:
+                raise ValueError('连写目录与正文不一致')
+            parts = post(dict(op='import_preview', text='第2章 港口\n风吹过码头。'))['parts']
+            if parts[0]['title'] != '港口' or '剧情分析' not in post(dict(op='prompts_load'))['prompts']:
+                raise ValueError('导入预览或提示词读取失败')
+            if post(dict(op='knowledge_load'))['enabled']:
+                raise ValueError('新书默认应关闭资料引用')
             # 4. 验证书架列表与切换
             listed = post(dict(op='shelf_list'))
             if not listed['books'] or not listed['books'][0]['active']:

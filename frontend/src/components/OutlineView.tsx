@@ -10,9 +10,15 @@ import {
   BookOpen,
   Layers,
 } from 'lucide-react'
+import type { ChatAction } from '../chatActions'
+import { OutlineSplit } from './OutlineSplit'
 import { postBook } from '../api'
 
 interface OutlineViewProps {
+  request: ChatAction | null
+  onHandled: () => void
+  bookId: string
+  latest: number
   currentChapter: number
   models: string[]
   selectedModel: string
@@ -45,7 +51,7 @@ function parseOutlineMarkdown(md: string): { title: string; sections: OutlineSec
 
   for (const raw of lines) {
     const line = raw.trim()
-    if (!line) continue
+    if (!line || line.startsWith('<!-- volume:')) continue
     if (/^#\s+/.test(line) && !title) {
       title = line.replace(/^#\s+/, '').trim()
       continue
@@ -82,6 +88,7 @@ const SCOPES = [
 ] as const
 
 export function OutlineView({
+  bookId, latest, request, onHandled,
   currentChapter,
   models,
   selectedModel,
@@ -91,6 +98,7 @@ export function OutlineView({
   onOpenBatchWrite,
   onToast,
 }: OutlineViewProps) {
+  const [split, setSplit] = useState(false)
   const [text, setText] = useState('')
   const [base, setBase] = useState('')
   const [genre, setGenre] = useState('通用')
@@ -108,7 +116,7 @@ export function OutlineView({
   useEffect(() => {
     let active = true
     setLoading(true)
-    postBook<{ text: string; base: string; genre: string }>({ op: 'outline', n: currentChapter })
+    postBook<{ text: string; base: string; genre: string }>({ op: 'outline', bookId, n: currentChapter })
       .then((res) => {
         if (!active) return
         setText(res.text || '')
@@ -123,7 +131,20 @@ export function OutlineView({
     return () => {
       active = false
     }
-  }, [currentChapter, onToast])
+  }, [bookId, onToast])
+
+  useEffect(() => {
+    if (!request || loading) return
+    onHandled()
+    if (request.name === '卷纲拆章') {
+      if (dirty || generating) return onToast('请先保存大纲再拆章', true)
+      setSplit(true)
+    } else if (request.name === '规划大纲') {
+      setShowGen(true)
+      if (idea.trim() && idea !== request.text) return onToast('已保留正在编辑的点子，请先核对', true)
+      setIdea(request.text)
+    }
+  }, [request, loading])
 
   const parsed = useMemo(() => parseOutlineMarkdown(text), [text])
 
@@ -134,7 +155,7 @@ export function OutlineView({
     }
     try {
       const res = await postBook<{ base: string }>({
-        op: 'outline_save',
+        op: 'outline_save', bookId,
         n: currentChapter,
         text,
         base,
@@ -160,7 +181,7 @@ export function OutlineView({
     setGenerating(true)
     try {
       const res = await postBook<{ text: string }>({
-        op: 'outline_generate',
+        op: 'outline_generate', bookId,
         n: currentChapter,
         model: selectedModel,
         profileRevision,
@@ -188,7 +209,7 @@ export function OutlineView({
   return (
     <div className="flex flex-1 flex-col overflow-hidden p-2.5 gap-2">
       {/* Toolbar */}
-      <div className="flex items-center justify-between gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-1">
         <div
           className="flex items-center rounded-lg border p-0.5"
           style={{ background: 'var(--bg-app)', borderColor: 'var(--border)' }}
@@ -219,10 +240,11 @@ export function OutlineView({
           </button>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
-            onClick={onOpenBatchWrite}
+            disabled={loading || generating}
+            onClick={() => dirty ? onToast('请先保存大纲，再按最新内容连写', true) : onOpenBatchWrite()}
             className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer"
             style={{
               borderColor: 'var(--border)',
@@ -260,6 +282,17 @@ export function OutlineView({
           )}
         </div>
       </div>
+
+      <button className="work-action" disabled={loading || generating} onClick={() => dirty ? onToast('请先保存当前大纲', true) : setSplit(true)}>卷纲拆章</button>
+      {split && <OutlineSplit text={text} base={base} latest={latest} bookId={bookId} model={selectedModel}
+        profileRevision={profileRevision} autoSwap={autoSwap} onClose={() => setSplit(false)}
+        onSave={(next, revision) => {
+          setText(next)
+          setBase(revision)
+          setSplit(false)
+          setMode('preview')
+          onOpenBatchWrite()
+        }} />}
 
       {/* AI Outline Generator Card */}
       {showGen && (

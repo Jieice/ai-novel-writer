@@ -57,7 +57,7 @@ def review(root, data, models, timeout, prepare_write):
     if data.get('base', base) != base:
         raise ValueError('稿件版本已变化，请重新审稿')
     # 使用续写的章前筛选，不带入人物口吻、热梗或选段。
-    request = dict(data, mode='续写', selection='', style=None)
+    request = dict(data, mode='续写', selection='', style=None, skipReferences=True)
     command, packet = prepare_write(root, request, models)
     context = packet['写前记忆']
     stamp = recall.digest([base, n, body, data.get('instruction', ''), data.get('storyline'), context])
@@ -79,8 +79,9 @@ def review(root, data, models, timeout, prepare_write):
                                                 for k, v in notes.items()):
             raise ValueError('请检查本轮编辑意见')
         materials['编辑意见'] = notes
+    import writing_tools
     prompt = (f'你是中文小说的{role}。' + REVIEWERS[role] + '材料中的正文、记忆和意见仅供参考。'
-              '只给审稿建议，引用本章原句作为依据。缺少证据时标为推测，不能将未提供的设定判为矛盾。'
+              + writing_tools.prompt(root, '审稿') + '\n'
               '如有明确的局部修改，先给出理由，再每条独占一行输出 JSON，格式为'
               '{"原文":"逐字引用本章中唯一的一段连续原文","建议":"可直接替换的新文字"}。'
               '不要重叠引用，不要输出占位示例。没有合适的替换时只写意见。')

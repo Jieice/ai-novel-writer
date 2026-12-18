@@ -1,5 +1,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import sys
@@ -53,7 +55,8 @@ class HumanizeTest(unittest.TestCase):
         self.stub.calls = []
         self.stub.replies = []
         self.stub_url = self.start(self.stub) + '/v1'
-        self.url = self.start(create_server(self.book))
+        self.workbench = create_server(self.book)
+        self.url = self.start(self.workbench)
 
     def post(self, op, **fields):
         req = Request(self.url + '/book', json.dumps(dict(op=op, **fields)).encode(),
@@ -65,6 +68,43 @@ class HumanizeTest(unittest.TestCase):
         data = self.post('save_profile', profile=dict(
             name=name, url=self.stub_url, model=model, key='', temperature=temperature, tokens=2048))
         return next(p['revision'] for p in data['profiles'] if p['name'] == name)
+
+    def test_ordered_local_requests_and_changed_chapter(self):
+        rev = self.save_profile('洗稿')
+        lock = self.workbench.write_lock
+        with patch('local_runner.slot_for_url', return_value={'id': 'local'}), ThreadPoolExecutor(3) as pool:
+            self.assertTrue(lock.acquire())
+            pending = []
+            try:
+                for i in range(3):
+                    pending.append(pool.submit(self.post, 'humanize', n=1, body=f'第{i}段', model='洗稿',
+                                               revision=0 if i < 2 else 1, profileRevision=rev))
+                    end = time.monotonic() + 3
+                    while self.post('local_progress')['queued'] < i + 1:
+                        self.assertLess(time.monotonic(), end)
+                        time.sleep(0.01)
+            finally:
+                lock.release()
+            self.assertTrue(pending[0].result()['text'])
+            self.assertTrue(pending[1].result()['text'])
+            with self.assertRaises(HTTPError) as err:
+                pending[2].result()
+            self.assertIn('已修改', err.exception.read().decode())
+            self.assertEqual(len(self.stub.calls), 2)
+            for i, call in enumerate(self.stub.calls):
+                self.assertIn(f'第{i}段', call['messages'][1]['content'])
+            self.assertEqual(lock.status(), dict(task=None, queued=0))
+
+    def test_large_paragraph_and_abnormal_batch_output(self):
+        source = '甲' * 3000 + '。”' + '乙' * 2400
+        parts = humanize.split_chunks(source)
+        self.assertEqual(''.join(parts), source)
+        self.assertLessEqual(max(map(len, parts)), humanize.CHUNK_LIMIT)
+        rev = self.save_profile('洗稿')
+        self.stub.replies = ['多写了情节。' * 50]
+        with self.assertRaisesRegex(ValueError, '超过原文'):
+            humanize.run(self.book, dict(body='夜色深了。', model='洗稿', profileRevision=rev),
+                         self.workbench.models, 5, batch=True)
 
     def test_natural_style_opt_in_does_not_affect_default(self):
         base = dict(n=1, mode='续写', model='本机', body='雨还在下。', instruction='推进冲突')
@@ -93,6 +133,15 @@ class HumanizeTest(unittest.TestCase):
         second = self.stub.calls[1]
         self.assertEqual(second['messages'][0]['content'], humanize.TYPO_SYSTEM)
         self.assertEqual(second['messages'][1]['content'], '雨点砸在铁皮顶上，阿禾抱紧了包。')
+
+    def test_humanize_rejects_missing_chunk_after_stripping_thinking(self):
+        rev = self.save_profile('洗稿')
+        self.stub.replies = ['第一段。', '<think>思考</think>']
+        with self.assertRaises(HTTPError) as error:
+            self.post('humanize', n=1, body='第一段。' * 400 + '\n\n' + '第二段。' * 400,
+                      model='洗稿', profileRevision=rev)
+        self.assertEqual(error.exception.code, 400)
+        error.exception.close()
 
     def test_humanize_chunks_long_chapter_and_rejects_stale_revision(self):
         wash_rev = self.save_profile('去AI洗稿', model='novel-humanize-4b')

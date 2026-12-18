@@ -28,8 +28,14 @@ def build():
         with zipfile.ZipFile(temp / package.name, 'w', zipfile.ZIP_DEFLATED) as archive:
             archive.write(exe, exe.name)
             archive.write(Path(sys.base_prefix) / 'LICENSE.txt', 'Python-LICENSE.txt')
-            archive.writestr('使用说明.txt', '双击 ai-novel-writer.exe 即可直接打开独立单窗口写作工作台，关闭窗口时自动保存书架进度并退出后台。'
-                             '点击左上角书名可随时切换作品或新建书稿；加 --browser 参数可改用默认浏览器打开。模型权重和密钥由用户提供。')
+            archive.writestr('使用说明.txt', (
+                '完整解压到可写目录，双击 ai-novel-writer.exe。加 --browser 参数可用默认浏览器打开。\r\n'
+                '首次进入空书架时，输入书名并点「创建」。点击左上角书名可切换作品。\r\n'
+                '无需模型就能写作。按 Ctrl+S 保存，退出前请确认已保存。升级前备份整个作品目录，包括隐藏的 .novel。\r\n'
+                '使用 AI 时，点「模型」，填写自己的接口地址、模型 ID 和所需的密钥，测试连通后保存配置。\r\n'
+                '本地服务需自行启动。云端服务会收到相关书稿内容，可能计费。密钥只在本次进程中有效。\r\n'
+                '完整手册 https://github.com/Jieice/ai-novel-writer/blob/main/docs/guide.md\r\n'
+            ))
         with zipfile.ZipFile(temp / package.name) as archive:
             archive.extractall(temp / '解压验证')
         subprocess.run([temp / '解压验证' / exe.name, '--self-test'], cwd=temp / '解压验证', check=True, timeout=120)

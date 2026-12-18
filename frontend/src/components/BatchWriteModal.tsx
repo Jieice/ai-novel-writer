@@ -1,571 +1,267 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  X,
-  Layers,
-  Play,
-  Square,
-  CheckCircle2,
-  Loader2,
-  AlertTriangle,
-  Plus,
-  Wand2,
-} from 'lucide-react'
+import { Layers, Loader2, X } from 'lucide-react'
 import type { BookState, ChapterItem } from '../types'
-import { countChineseWords, postBook, streamWrite } from '../api'
+import { postBook } from '../api'
 
-interface BatchTask {
+interface Task {
   n: number
   title: string
   brief: string
+  revision: number
   checked: boolean
-  existingSize: number
-  status: 'idle' | 'writing' | 'washing' | 'done' | 'error' | 'skipped'
-  writtenChars?: number
+  stage: 'write' | 'wash' | 'typo' | 'done'
   error?: string
 }
-
-interface BatchWriteModalProps {
+interface Plan {
+  tasks: Task[]
+  status: 'draft' | 'running' | 'paused' | 'failed' | 'done'
+  runId?: string
+  model: string
+  washModel: string
+  typoModel: string
+  autoWash: boolean
+  naturalStyle: boolean
+  autoSwap: boolean
+  targetWords: number
+}
+type Entry = Pick<ChapterItem, 'n' | 'size' | 'id'>
+interface Snapshot {
+  rev: number
+  plan: Plan | null
+  current: Entry[]
+  active?: number
+  preview: string
+  pausing: boolean
+}
+interface Props {
   open: boolean
   book: BookState
-  chapters: ChapterItem[]
   selectedModel: string
   washModel: string
   typoModel: string
-  profileRevision?: string
-  washProfileRevision?: string
-  typoProfileRevision?: string
   naturalStyle: boolean
   autoSwap: boolean
   onClose: () => void
-  onReloadChapter: (n: number) => void
+  onFinished: (current: Entry[]) => void
   onToast: (msg: string, isError?: boolean) => void
 }
 
-function extractOutlineChapters(md: string, existingMap: Map<number, number>): BatchTask[] {
-  const lines = md.replace(/\r\n/g, '\n').split('\n')
-  const found: BatchTask[] = []
-  const seen = new Set<number>()
-  for (const raw of lines) {
-    const line = raw
-      .trim()
-      .replace(/^[-*+•#]+\s*/, '')
-      .replace(/\*\*(.*?)\*\*/g, '$1')
-    const match = line.match(/^第\s*(\d+)\s*章[\s:：·\-—]*(.*)$/)
-    if (!match) continue
-    const n = Number(match[1])
-    if (!n || seen.has(n)) continue
-    seen.add(n)
-    const rest = (match[2] || '').trim()
-    const existingSize = existingMap.get(n) || 0
-    found.push({
-      n,
-      title: rest.split(/[，。；,.]/)[0]?.slice(0, 18) || '',
-      brief: rest || `按全书大纲推进第 ${n} 章剧情`,
-      checked: existingSize === 0,
-      existingSize,
-      status: 'idle',
-    })
-  }
-  return found.sort((a, b) => a.n - b.n)
+function newTask(n: number, revision = 0): Task {
+  return { n, revision, brief: '顺着前文记忆与大纲推进第 ' + n + ' 章剧情', title: '', checked: !revision, stage: 'write' }
 }
 
-export function BatchWriteModal({
-  open,
-  book,
-  chapters,
-  selectedModel,
-  washModel,
-  typoModel,
-  profileRevision,
-  washProfileRevision,
-  typoProfileRevision,
-  naturalStyle,
-  autoSwap,
-  onClose,
-  onReloadChapter,
-  onToast,
-}: BatchWriteModalProps) {
-  const [tasks, setTasks] = useState<BatchTask[]>([])
-  const [loading, setLoading] = useState(false)
-  const [running, setRunning] = useState(false)
-  const [targetWords, setTargetWords] = useState(2000)
-  const [autoWashAfter, setAutoWashAfter] = useState(false)
-  const [livePreview, setLivePreview] = useState('')
-  const [activeChapter, setActiveChapter] = useState<number | null>(null)
-  const [addCount, setAddCount] = useState(3)
+function extract(md: string, current: Entry[]) {
+  const result = new Map<number, Task>()
+  let task: Task | undefined
+  for (const raw of md.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^[-*+•#]+\s*/, '').replace(/\*\*/g, '')
+    const match = line.match(/^第\s*(\d+)\s*章[\s:：·—-]*(.*)$/)
+    if (match) {
+      const n = Number(match[1])
+      task = undefined
+      if (!n || !Number.isSafeInteger(n) || result.has(n)) continue
+      task = newTask(n, current.find(c => c.n === n)?.id)
+      task.title = match[2].trim()
+      if (task.title) task.brief = task.title
+      result.set(n, task)
+    } else if (/^#{1,3}\s|^<!--|^第.+卷/.test(raw.trim())) {
+      task = undefined
+    } else if (task && line) task.brief += '\n' + line
+  }
+  return result
+}
 
-  const stopRequested = useRef(false)
-  const abortRef = useRef<AbortController | null>(null)
+export function BatchWriteModal({ open, book, selectedModel, washModel, typoModel, naturalStyle, autoSwap,
+  onClose, onFinished, onToast }: Props) {
+  const [plan, setPlan] = useState<Plan | null>(null)
+  const [state, setState] = useState<Snapshot | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [error, setError] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const [outline, setOutline] = useState(new Map<number, Task>())
+  const [count, setCount] = useState(3)
+  const running = plan?.status === 'running'
+  const bookId = book.bookId
+  const finished = useRef(onFinished)
+  finished.current = onFinished
+  const wasRunning = useRef(false)
 
   useEffect(() => {
-    if (!open) return
+    if (!open && !wasRunning.current) return
     let active = true
-    setLoading(true)
-    const existingMap = new Map<number, number>()
-    chapters.forEach((c) => existingMap.set(c.n, c.size || 0))
-
-    postBook<{ text: string }>({ op: 'outline', n: book.number })
-      .then((res) => {
+    let timer: number
+    if (open && !wasRunning.current) {
+      setLoading(true)
+      setError('')
+      setPlan(null)
+    }
+    async function read() {
+      try {
+        const snapshot = await postBook<Snapshot>({ op: 'batch_status', bookId })
         if (!active) return
-        const extracted = extractOutlineChapters(res.text || '', existingMap)
-        if (extracted.length > 0) {
-          setTasks(extracted)
-        } else {
-          // If outline has no numbered chapters yet, suggest next 3 sequential chapters
-          const maxN = chapters.length ? chapters[chapters.length - 1].n : 0
-          setTasks(
-            [1, 2, 3].map((offset) => ({
-              n: maxN + offset,
-              title: '',
-              brief: `顺着前文记忆与设定自然推进第 ${maxN + offset} 章剧情`,
-              checked: offset === 1,
-              existingSize: 0,
-              status: 'idle',
-            })),
-          )
+        const saved = snapshot.plan
+        const live = saved?.status === 'running'
+        const next: Plan = saved ?? { model: selectedModel, washModel, typoModel, naturalStyle, autoSwap,
+          targetWords: 2000, autoWash: false, status: 'draft', tasks: [] }
+        if (!live && open) {
+          const md = await postBook<{ text: string }>({ op: 'outline', n: book.number, bookId })
+          if (!active) return
+          const found = extract(md.text, snapshot.current)
+          setOutline(found)
+          const tasks = new Map(next.tasks.map(t => [t.n, t]))
+          for (const [n, row] of found) {
+            const prior = tasks.get(n)
+            if (!prior) tasks.set(n, row)
+            else if (prior.stage === 'write' && !prior.title && prior.brief === newTask(n).brief) {
+              tasks.set(n, { ...prior, title: row.title, brief: row.brief })
+            }
+          }
+          if (!tasks.size) {
+            const first = (snapshot.current.at(-1)?.n ?? 0) + 1
+            for (let i = first; i < first + 3; i++) tasks.set(i, { ...newTask(i), checked: i === first })
+          }
+          next.tasks = [...tasks.values()].sort((a, b) => a.n - b.n)
         }
-      })
-      .catch((err) => onToast(err instanceof Error ? err.message : String(err), true))
-      .finally(() => {
+        setState(snapshot)
+        setPlan(next)
+        setError('')
+        setDirty(false)
+        if (live) timer = window.setTimeout(read, 850)
+        else if (wasRunning.current) {
+          finished.current(snapshot.current)
+          onToast(next.status === 'done' ? '批量连写完成，已逐章保存' : next.status === 'failed' ? '任务中断，请查看章节提示' : '任务已暂停，进度已保存', next.status === 'failed')
+        }
+        wasRunning.current = live
+      } catch (err) {
+        if (active) {
+          setError((err as Error).message)
+          if (wasRunning.current) timer = window.setTimeout(read, 2000)
+        }
+      } finally {
         if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [open])
-
-  if (!open) return null
-
-  const checkedCount = tasks.filter((t) => t.checked).length
-  const doneCount = tasks.filter((t) => t.status === 'done').length
-
-  function handleAppendChapters() {
-    const maxTaskN = tasks.length ? Math.max(...tasks.map((t) => t.n)) : 0
-    const maxBookN = chapters.length ? Math.max(...chapters.map((c) => c.n)) : 0
-    const base = Math.max(maxTaskN, maxBookN)
-    const next: BatchTask[] = []
-    for (let i = 1; i <= addCount; i++) {
-      next.push({
-        n: base + i,
-        title: '',
-        brief: `顺着前文记忆与大纲推进第 ${base + i} 章剧情`,
-        checked: true,
-        existingSize: 0,
-        status: 'idle',
-      })
-    }
-    setTasks((prev) => [...prev, ...next])
-  }
-
-  function handleStop() {
-    stopRequested.current = true
-    abortRef.current?.abort()
-    onToast('正在停止批量任务（已完成章节已自动保存）')
-  }
-
-  async function handleStartBatch() {
-    if (!selectedModel) {
-      onToast('请先配置或启动写作模型', true)
-      return
-    }
-    const queue = tasks.filter((t) => t.checked).sort((a, b) => a.n - b.n)
-    if (!queue.length) {
-      onToast('请至少勾选一个要连写的章节', true)
-      return
-    }
-
-    // Validate sequential order against existing chapters (backend requires new chapter n == latest + 1)
-    let latestExisting = chapters.length ? Math.max(...chapters.map((c) => c.n)) : 0
-    const invalidGap = queue.find((t) => {
-      if (t.existingSize > 0) return false
-      if (t.n === latestExisting + 1) {
-        latestExisting = t.n
-        return false
       }
-      return true
-    })
-    if (invalidGap) {
-      onToast(`新章必须按连续章号生成（请先勾选第 ${latestExisting + 1} 章，再生成第 ${invalidGap.n} 章）`, true)
-      return
     }
+    void read()
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [open, refresh, bookId])
 
-    stopRequested.current = false
-    setRunning(true)
-    setLivePreview('')
-    const writtenChapters: Array<{ n: number; body: string; revision: number }> = []
-    let lastCompletedN = book.number
-
+  function patch(fields: Partial<Plan>) {
+    setPlan(p => p && ({ ...p, ...fields }))
+    setDirty(true)
+  }
+  function edit(n: number, fields: Partial<Task>) {
+    if (plan) patch({ tasks: plan.tasks.map(t => t.n === n ? { ...t, ...fields } : t) })
+  }
+  function append() {
+    if (!plan) return
+    const last = Math.max(plan.tasks.at(-1)?.n || 0, state?.current.at(-1)?.n || 0)
+    patch({ tasks: [...plan.tasks, ...Array.from({ length: count }, (_, i) => newTask(last + 1 + i))] })
+  }
+  async function send(op: 'batch_start' | 'batch_save' | 'batch_pause', washOnly?: number, close = false) {
+    if (!plan || !state) return
+    setSending(true)
+    setError('')
     try {
-      // Phase 1: Write all queued chapters on the writing model (30B) continuously
-      for (const task of queue) {
-        if (stopRequested.current) break
-        setActiveChapter(task.n)
-        setLivePreview('')
-        setTasks((prev) => prev.map((t) => (t.n === task.n ? { ...t, status: 'writing', error: undefined } : t)))
-
-        try {
-          // Load chapter state first to know accurate revision & existing body
-          const cur = await postBook<BookState>({ op: 'load', n: task.n })
-          const ctrl = new AbortController()
-          abortRef.current = ctrl
-          let generated = ''
-          const isRewrite = Boolean(cur.body && cur.body.trim())
-          await streamWrite(
-            {
-              op: 'write',
-              stream: true,
-              n: task.n,
-              model: selectedModel,
-              profileRevision,
-              mode: isRewrite ? '重写' : '续写',
-              body: cur.body || '',
-              selection: '',
-              instruction: `本章大纲要点：${task.brief}`,
-              targetWords,
-              needTitle: !isRewrite,
-              budget: 8000,
-              place: '',
-              storyline: '主线',
-              naturalStyle,
-              autoSwap,
-            },
-            (chunk) => {
-              generated += chunk
-              setLivePreview(generated)
-            },
-            ctrl.signal,
-          )
-          const saved = await postBook<BookState>({
-            op: 'save',
-            n: task.n,
-            body: generated.trim(),
-            facts: cur.facts || {},
-            revision: cur.revision || 0,
-          })
-          lastCompletedN = task.n
-          writtenChapters.push({ n: task.n, body: saved.body, revision: saved.revision })
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.n === task.n
-                ? {
-                    ...t,
-                    status: autoWashAfter && washModel ? 'washing' : 'done',
-                    existingSize: countChineseWords(saved.body),
-                    writtenChars: countChineseWords(saved.body),
-                  }
-                : t,
-            ),
-          )
-        } catch (err) {
-          if ((err as Error).name === 'AbortError' || stopRequested.current) {
-            setTasks((prev) => prev.map((t) => (t.n === task.n ? { ...t, status: 'skipped' } : t)))
-            break
-          }
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.n === task.n ? { ...t, status: 'error', error: err instanceof Error ? err.message : String(err) } : t,
-            ),
-          )
-          break
-        } finally {
-          abortRef.current = null
-        }
-      }
-
-      // Phase 2 (Optional): Single GPU hot-swap to 4B to wash all newly written chapters in one pass!
-      if (autoWashAfter && washModel && writtenChapters.length > 0 && !stopRequested.current) {
-        onToast(`写作完成，正在自动切 4B 批量去 AI 味洗稿（共 ${writtenChapters.length} 章）…`)
-        for (const item of writtenChapters) {
-          if (stopRequested.current) break
-          setActiveChapter(item.n)
-          setTasks((prev) => prev.map((t) => (t.n === item.n ? { ...t, status: 'washing' } : t)))
-          try {
-            const washed = await postBook<{ text: string }>({
-              op: 'humanize',
-              n: item.n,
-              body: item.body,
-              selection: '',
-              model: washModel,
-              profileRevision: washProfileRevision,
-              typoModel: typoModel || '',
-              typoRevision: typoModel ? typoProfileRevision : undefined,
-              autoSwap,
-            })
-            const cur = await postBook<BookState>({ op: 'load', n: item.n })
-            await postBook<BookState>({
-              op: 'save',
-              n: item.n,
-              body: washed.text,
-              facts: cur.facts || {},
-              revision: cur.revision,
-            })
-            setTasks((prev) =>
-              prev.map((t) =>
-                t.n === item.n ? { ...t, status: 'done', writtenChars: countChineseWords(washed.text) } : t,
-              ),
-            )
-          } catch (err) {
-            setTasks((prev) =>
-              prev.map((t) =>
-                t.n === item.n
-                  ? { ...t, status: 'error', error: `洗稿失败（原稿已保）：${err instanceof Error ? err.message : String(err)}` }
-                  : t,
-              ),
-            )
-          }
-        }
-      }
-
-      onReloadChapter(lastCompletedN)
-      if (!stopRequested.current && writtenChapters.length > 0) {
-        onToast(`批量连写完成！共完成并保存 ${writtenChapters.length} 章`)
-      }
-    } finally {
-      setRunning(false)
-      setActiveChapter(null)
-    }
+      const revision = (model: string) => book.profiles.find(p => p.name === model)?.revision
+      const revisions = { model: revision(plan.model), washModel: revision(plan.washModel), typoModel: revision(plan.typoModel) }
+      const result = await postBook<{ rev: number; runId?: string }>({ op, plan, bookId, rev: state.rev, revisions, washOnly, runId: plan.runId })
+      if (op === 'batch_save') {
+        setState({ ...state, rev: result.rev })
+        setDirty(false)
+        if (close) onClose()
+        else onToast('连写清单已保存')
+      } else if (op === 'batch_start') {
+        wasRunning.current = true
+        setDirty(false)
+        setPlan({ ...plan, status: 'running', runId: result.runId })
+        setRefresh(r => r + 1)
+      } else setState({ ...state, pausing: true })
+    } catch (err) { setError((err as Error).message) }
+    finally { setSending(false) }
   }
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(12, 14, 18, 0.56)', backdropFilter: 'blur(5px)' }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !running) onClose()
-      }}
-    >
-      <div
-        className="flex h-[84vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border"
-        style={{
-          background: 'var(--bg-elevated)',
-          borderColor: 'var(--border-strong)',
-          boxShadow: 'var(--shadow-float)',
-        }}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b px-5 py-3.5" style={{ borderColor: 'var(--border)' }}>
-          <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-            <div>
-              <h3 className="text-sm font-semibold">大纲一键建章 & 多章批量连写</h3>
-              <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                按勾选顺序自动连写并每章存盘，随时可暂停；开启洗稿时先一口气写完再单次热切 4B 统一洗稿
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={running}
-            onClick={onClose}
-            className="rounded-lg p-1.5 cursor-pointer disabled:opacity-40"
-            style={{ color: 'var(--ink-muted)' }}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Options Bar */}
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-2.5 text-xs"
-          style={{ background: 'var(--bg-app)', borderColor: 'var(--border)' }}
-        >
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-1.5">
-              <span style={{ color: 'var(--ink-muted)' }}>单章字数</span>
-              <select
-                disabled={running}
-                value={targetWords}
-                onChange={(e) => setTargetWords(Number(e.target.value))}
-                className="rounded-lg border px-2 py-1 text-xs outline-none"
-                style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--ink)' }}
-              >
-                <option value={1500}>约 1500 字</option>
-                <option value={2000}>约 2000 字</option>
-                <option value={2500}>约 2500 字</option>
-                <option value={3000}>约 3000 字</option>
-              </select>
-            </label>
-
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                disabled={running || !washModel}
-                checked={autoWashAfter}
-                onChange={(e) => setAutoWashAfter(e.target.checked)}
-                className="h-3.5 w-3.5 accent-[var(--accent)]"
-              />
-              <Wand2 className="h-3.5 w-3.5" style={{ color: 'var(--ok)' }} />
-              <span>写完后自动切 4B 统一洗稿</span>
-            </label>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <select
-              disabled={running}
-              value={addCount}
-              onChange={(e) => setAddCount(Number(e.target.value))}
-              className="rounded-lg border px-2 py-1 text-xs outline-none"
-              style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--ink)' }}
-            >
-              <option value={1}>+1 章</option>
-              <option value={3}>+3 章</option>
-              <option value={5}>+5 章</option>
-            </select>
-            <button
-              type="button"
-              disabled={running}
-              onClick={handleAppendChapters}
-              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs cursor-pointer disabled:opacity-40"
-              style={{ borderColor: 'var(--border)', background: 'var(--bg-elevated)', color: 'var(--ink)' }}
-            >
-              <Plus className="h-3 w-3" /> 追加章号
-            </button>
-          </div>
-        </div>
-
-        {/* Queue + Live Stream Split */}
-        <div className="flex flex-1 overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-4 space-y-2">
-            {loading ? (
-              <div className="flex items-center gap-2 py-10 text-xs" style={{ color: 'var(--ink-muted)' }}>
-                <Loader2 className="h-4 w-4 animate-spin" /> 正在解析本书大纲…
-              </div>
-            ) : (
-              tasks.map((task) => (
-                <div
-                  key={task.n}
-                  className="flex items-start gap-2.5 rounded-xl border p-3 text-xs"
-                  style={{
-                    background: activeChapter === task.n ? 'var(--accent-soft)' : 'var(--bg-app)',
-                    borderColor:
-                      task.status === 'done'
-                        ? 'var(--ok)'
-                        : task.status === 'error'
-                          ? 'var(--danger)'
-                          : activeChapter === task.n
-                            ? 'var(--accent)'
-                            : 'var(--border)',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    disabled={running}
-                    checked={task.checked}
-                    onChange={(e) =>
-                      setTasks((prev) => prev.map((x) => (x.n === task.n ? { ...x, checked: e.target.checked } : x)))
-                    }
-                    className="mt-1 h-4 w-4 accent-[var(--accent)]"
-                  />
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 font-semibold">
-                        <span>第 {task.n} 章</span>
-                        <span
-                          className="rounded px-1.5 py-0.5 text-[10px] font-normal"
-                          style={{
-                            background: task.existingSize > 0 ? 'var(--bg-subtle)' : 'var(--accent-soft)',
-                            color: task.existingSize > 0 ? 'var(--ink-muted)' : 'var(--accent)',
-                          }}
-                        >
-                          {task.existingSize > 0 ? `已有 ${task.existingSize} 字（勾选将重写）` : '待建新章'}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1 text-[11px]">
-                        {task.status === 'writing' && (
-                          <span className="inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
-                            <Loader2 className="h-3 w-3 animate-spin" /> 30B 写作中…
-                          </span>
-                        )}
-                        {task.status === 'washing' && (
-                          <span className="inline-flex items-center gap-1" style={{ color: 'var(--ok)' }}>
-                            <Loader2 className="h-3 w-3 animate-spin" /> 4B 洗稿中…
-                          </span>
-                        )}
-                        {task.status === 'done' && (
-                          <span className="inline-flex items-center gap-1" style={{ color: 'var(--ok)' }}>
-                            <CheckCircle2 className="h-3.5 w-3.5" /> 已存 {task.writtenChars} 字
-                          </span>
-                        )}
-                        {task.status === 'error' && (
-                          <span className="inline-flex items-center gap-1" style={{ color: 'var(--danger)' }}>
-                            <AlertTriangle className="h-3.5 w-3.5" /> {task.error}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <input
-                      type="text"
-                      disabled={running}
-                      value={task.brief}
-                      onChange={(e) =>
-                        setTasks((prev) => prev.map((x) => (x.n === task.n ? { ...x, brief: e.target.value } : x)))
-                      }
-                      placeholder="本章细纲 / 写作方向…"
-                      className="w-full rounded-lg border px-2.5 py-1 text-xs outline-none"
-                      style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--ink)' }}
-                    />
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          {/* Live Stream Preview Pane while running */}
-          {running && (
-            <div
-              className="hidden w-80 shrink-0 flex-col border-l p-3 lg:flex"
-              style={{ background: 'var(--bg-paper)', borderColor: 'var(--border)' }}
-            >
-              <div className="mb-2 flex items-center justify-between text-xs font-semibold">
-                <span>实时输出 · 第 {activeChapter ?? '-'} 章</span>
-                <span className="tabular-nums text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                  {countChineseWords(livePreview)} 字
-                </span>
-              </div>
-              <div
-                className="flex-1 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed"
-                style={{ fontFamily: '"Songti SC", "Noto Serif SC", "STSong", Georgia, serif', color: 'var(--ink)' }}
-              >
-                {livePreview || '正在构思并流式生成…'}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer Action Bar */}
-        <div
-          className="flex items-center justify-between border-t px-5 py-3"
-          style={{ background: 'var(--bg-app)', borderColor: 'var(--border)' }}
-        >
-          <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            已勾选 <strong>{checkedCount}</strong> 章{doneCount > 0 ? ` · 已完成 ${doneCount} 章` : ''} · 模型：{selectedModel || '未选'}
-          </span>
-          <div className="flex items-center gap-2">
-            {running ? (
-              <button
-                type="button"
-                onClick={handleStop}
-                className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold cursor-pointer"
-                style={{ background: 'var(--danger)', color: '#fff' }}
-              >
-                <Square className="h-3.5 w-3.5 fill-current" />
-                停止批量连写
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={checkedCount === 0 || !selectedModel}
-                onClick={handleStartBatch}
-                className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-40"
-                style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                开始批量连写 ({checkedCount} 章)
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
+  function close() {
+    if (sending) return
+    if (dirty && !running) void send('batch_save', undefined, true)
+    else onClose()
+  }
+  if (!open) return null
+  const checked = plan?.tasks.filter(t => t.checked).length ?? 0
+  const done = plan?.tasks.filter(t => t.stage === 'done').length ?? 0
+  const disabled = running || sending
+  const status = { draft: '待开始', paused: '已暂停', running: '后台执行中', failed: '需要处理', done: '批量连写完成' }
+  const modelSelect = (key: 'model' | 'washModel' | 'typoModel', label: string) => plan && (
+    <label>{label} <select aria-label={label} value={plan[key]} disabled={disabled} onChange={e => patch({ [key]: e.target.value })}>
+      <option value="">{key === 'typoModel' ? '不校对' : '请选择'}</option>
+      {plan[key] && !book.models.includes(plan[key]) && <option disabled value={plan[key]}>{plan[key]} 已失效</option>}
+      {book.models.map(name => <option key={name}>{name}</option>)}
+    </select></label>
   )
+  return <div className="work-shade" onClick={e => { if (e.target === e.currentTarget) close() }}>
+    <div role="dialog" aria-label="连写任务" className="work-dialog work-tools">
+      <header className="work-bar">
+        <div><div className="work-bar"><Layers size={16} /><b>连写任务</b><small>{book.title}</small></div>
+          <small>按章保存，先写完再统一洗稿，最后集中校对。收起面板后任务继续，退出后可恢复。</small></div>
+        <button onClick={close} disabled={sending} aria-label="收起连写任务">{running ? '后台运行' : <X size={16} />}</button>
+      </header>
+      {loading && <div className="work-body"><Loader2 size={16} className="animate-spin" /> 正在读取任务</div>}
+      {plan && state && !loading && <>
+        <div className="work-bar border-b border-[var(--border)] px-4 py-3">
+          {modelSelect('model', '写作模型')}
+          <label>单章字数 <select disabled={disabled} value={plan.targetWords} onChange={e => patch({ targetWords: +e.target.value })}>
+            {[1500, 2000, 2500, 3000].map(w => <option key={w}>{w}</option>)}
+          </select></label>
+          <label><input type="checkbox" disabled={disabled} checked={plan.naturalStyle} onChange={e => patch({ naturalStyle: e.target.checked })} /> 防 AI 味</label>
+          <label><input type="checkbox" disabled={disabled} checked={plan.autoSwap} onChange={e => patch({ autoSwap: e.target.checked })} /> 自动切换模型</label>
+          <label><input type="checkbox" disabled={disabled} checked={plan.autoWash} onChange={e => patch({ autoWash: e.target.checked })} /> 写完后统一洗稿（{plan.washModel || '未选模型'}）</label>
+          {(plan.autoWash || plan.tasks.some(t => t.stage === 'wash' || t.stage === 'typo')) && <>{modelSelect('washModel', '洗稿模型')}{modelSelect('typoModel', '校对模型')}</>}
+        </div>
+        <div className="flex min-h-0 flex-1">
+          <div className="work-body space-y-2">
+            {plan.tasks.map(t => {
+              const cur = state.current.find(c => c.n === t.n)
+              const changed = t.revision !== (cur?.id ?? 0)
+              const active = running && state.active === t.n
+              const linked = outline.get(t.n)
+              return <div className="work-card space-y-2" key={t.n} style={{ borderColor: active ? 'var(--accent)' : t.error ? 'var(--danger)' : undefined }}>
+                <div className="work-bar">
+                  <label><input aria-label={'勾选第' + t.n + '章'} type="checkbox" disabled={disabled || changed || t.stage === 'done'} checked={t.checked}
+                    onChange={e => edit(t.n, { checked: e.target.checked })} /> <b>第 {t.n} 章 {t.title}</b></label>
+                  <small>{active ? (t.stage === 'typo' ? '校对中' : t.stage === 'wash' ? '洗稿中' : '写作中') : t.stage === 'typo' ? '洗稿已暂存，待校对' : t.stage === 'wash' ? '初稿已存，待洗稿' : t.stage === 'done' ? '已完成' : cur ? '勾选后重写' : '待建新章'} {cur && ' · ' + cur.size + ' 字'}</small>
+                  {!disabled && changed && <button onClick={() => edit(t.n, { checked: false, error: '', revision: cur?.id ?? 0, stage: !cur ? 'write' : t.stage === 'typo' ? 'wash' : t.stage })}>核对后采用当前版本</button>}
+                  {!disabled && !changed && t.stage === 'typo' && <>
+                    <button disabled={!t.checked} onClick={() => send('batch_start', t.n)}>仅重试本章校对</button>
+                    <button onClick={() => edit(t.n, { stage: 'wash', error: '' })}>重新安排洗稿</button>
+                  </>}
+                  {!disabled && !changed && t.stage === 'wash' && <button disabled={!t.checked} onClick={() => send('batch_start', t.n)}>仅重试本章洗稿</button>}
+                  {!disabled && !changed && t.stage !== 'write' && <button onClick={() => edit(t.n, { stage: 'write', checked: false, error: '' })}>重新安排写作</button>}
+                  {!disabled && linked && t.brief !== linked.brief && <button onClick={() => edit(t.n, { brief: linked.brief, title: linked.title })}>采用最新细纲</button>}
+                </div>
+                {changed && <p className="error">正文已在其他地方修改，请核对后再继续。</p>}
+                {t.error && <p className="error">{t.error}</p>}
+                <textarea aria-label={'第' + t.n + '章写作要求'} rows={Math.min(6, Math.max(2, t.brief.split('\n').length))}
+                  disabled={disabled || t.stage !== 'write'} value={t.brief} onChange={e => edit(t.n, { brief: e.target.value })} />
+              </div>
+            })}
+            {!running && <div className="work-bar"><select aria-label="追加数量" value={count} onChange={e => setCount(+e.target.value)}>
+              {[1,3,5].map(n => <option value={n} key={n}>+{n} 章</option>)}</select><button disabled={sending} onClick={append}>追加章号</button></div>}
+          </div>
+          {running && <aside className="w-1/3 overflow-auto bg-[var(--bg-paper)] p-4 whitespace-pre-wrap break-words">
+            <b>实时输出 {state.active && ' · 第 ' + state.active + ' 章'}</b><p>{state.preview || '正在处理，请稍候'}</p>
+          </aside>}
+        </div>
+      </>}
+      {error && <div className="work-bar error px-4 py-2">{error}<button onClick={() => { setDirty(false); setRefresh(r => r + 1) }}>重新载入清单</button></div>}
+      {plan && <footer className="work-bar">
+        <div><b>{status[plan.status]}</b> · 已完成 {done} 章 · 已勾选 {checked} 章 {dirty && ' · 待保存'}</div>
+        <div className="work-bar">{running ? <button disabled={sending || state?.pausing} onClick={() => send('batch_pause')}>
+          {state?.pausing ? '正在暂停，未完成的输出将丢弃' : '暂停任务'}</button> : <>
+          <button disabled={sending} onClick={() => send('batch_save')}>保存清单</button>
+          <button disabled={!checked || sending} className="primary" onClick={() => send('batch_start')}>
+            {plan.status === 'failed' ? '重试并继续' : plan.status === 'paused' ? '继续任务' : '开始批量连写'} ({checked} 章)</button>
+        </>}</div>
+      </footer>}
+    </div>
+  </div>
 }

@@ -21,10 +21,13 @@ import { NovelEditor } from './components/NovelEditor'
 import { RightDock, type DockTab } from './components/RightDock'
 import { ModelSettingsModal } from './components/ModelSettingsModal'
 import { LocalModelPopover } from './components/LocalModelPopover'
-import { StudioToolboxModal } from './components/StudioToolboxModal'
+import { tools, type ChatAction } from './chatActions'
+import { StudioToolboxModal, type ToolboxSection } from './components/StudioToolboxModal'
 import { BookshelfModal } from './components/BookshelfModal'
 import { ChapterReaderModal } from './components/ChapterReaderModal'
 import { StoryBibleModal } from './components/StoryBibleModal'
+import { Hits, type Hit } from './components/WritingTools'
+import { BookImport, type Part } from './components/BookImport'
 import { BatchWriteModal } from './components/BatchWriteModal'
 
 function pickWashModel(models: string[]): string {
@@ -46,7 +49,8 @@ function pickWriteModel(models: string[]): string {
 
 function pickChatModel(models: string[], fallbackWrite: string): string {
   return (
-    models.find((m) => /gsq|strata|灵感|iq3/i.test(m)) ||
+    models.find((m) => /gsq/i.test(m)) ||
+    models.find((m) => /strata|灵感|iq3/i.test(m)) ||
     fallbackWrite ||
     models[0] ||
     ''
@@ -67,13 +71,18 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>('day')
   const [showLeft, setShowLeft] = useState(true)
   const [showRight, setShowRight] = useState(true)
-  const [dockTab, setDockTab] = useState<DockTab>('ai')
+  const [dockTab, setDockTab] = useState<DockTab>('chat')
+  const [toolSection, setToolSection] = useState<ToolboxSection>('daily')
+  const [outlineRequest, setOutlineRequest] = useState<ChatAction | null>(null)
   const [modelsOpen, setModelsOpen] = useState(false)
   const [toolboxOpen, setToolboxOpen] = useState(false)
   const [bibleOpen, setBibleOpen] = useState(false)
   const [shelfOpen, setShelfOpen] = useState(false)
   const [readerOpen, setReaderOpen] = useState(false)
+  const [importing, setImporting] = useState<{ filename: string; parts: Part[] } | null>(null)
+  const [reference, setReference] = useState<{ hits: Hit[]; choose: (use: boolean | null) => void } | null>(null)
   const [batchOpen, setBatchOpen] = useState(false)
+  const [bookSession, setBookSession] = useState(0)
   const [localStatus, setLocalStatus] = useState<LocalStatus | null>(null)
   const [autoSwap, setAutoSwap] = useState<boolean>(() => {
     try {
@@ -86,13 +95,7 @@ export function App() {
 
   // AI settings
   const [selectedModel, setSelectedModel] = useState('')
-  const [chatModel, setChatModel] = useState<string>(() => {
-    try {
-      return window.localStorage.getItem('ai-novel-writer-chat-model') || ''
-    } catch {
-      return ''
-    }
-  })
+  const [chatModel, setChatModel] = useState('')
   const [washModel, setWashModel] = useState('')
   const [typoModel, setTypoModel] = useState('')
   const [targetWords, setTargetWords] = useState<number>(() => {
@@ -149,11 +152,19 @@ export function App() {
     if (ms.length) {
       const nextWrite = pickWriteModel(ms)
       setSelectedModel((prev) => (prev && ms.includes(prev) ? prev : nextWrite))
-      setChatModel((prev) => (prev && ms.includes(prev) ? prev : pickChatModel(ms, nextWrite)))
+      setChatModel((prev) => (prev && ms.includes(prev) ? prev : data.defaultChatModel || pickChatModel(ms, nextWrite)))
       setWashModel((prev) => (prev && ms.includes(prev) ? prev : pickWashModel(ms)))
       setTypoModel((prev) => (prev && ms.includes(prev) ? prev : ''))
     }
   }, [])
+
+  function openBook(data: BookState) {
+    setBookSession((id) => id + 1)
+    setOutlineRequest(null)
+    setShowRight(true)
+    setDockTab('chat')
+    applyBook(data)
+  }
 
   const loadChapter = useCallback(
     async (n = 0) => {
@@ -198,10 +209,31 @@ export function App() {
   useEffect(() => {
     if (!book) return
     refreshLocalStatus(book.number)
-    const intervalMs = localStatus?.switching ? 1500 : 12000
+    const intervalMs = 12000
     const timer = window.setInterval(() => refreshLocalStatus(book.number), intervalMs)
     return () => window.clearInterval(timer)
-  }, [book?.number, localStatus?.switching, refreshLocalStatus])
+  }, [book?.number, refreshLocalStatus])
+
+  const hasSlots = !!localStatus?.slots.length
+  useEffect(() => {
+    if (!hasSlots) return
+    let stopped = false
+    let timer = 0
+    let switching = false
+    // 进度只读取内存，避免每秒启动显卡查询进程或探测模型端口。
+    async function poll() {
+      try {
+        const state = await postBook<Pick<LocalStatus, 'switching' | 'startingSlotId' | 'task' | 'queued' | 'phase' | 'elapsed' | 'lastError'>>({ op: 'local_progress' })
+        if (stopped) return
+        if (switching && !state.switching) void refreshLocalStatus()
+        switching = state.switching
+        setLocalStatus(s => s && Object.entries(state).some(([k, v]) => s[k as keyof LocalStatus] !== v) ? { ...s, ...state } : s)
+      } catch { /* 下轮重试 */ }
+      if (!stopped) timer = window.setTimeout(poll, 1500)
+    }
+    void poll()
+    return () => { stopped = true; window.clearTimeout(timer) }
+  }, [hasSlots, refreshLocalStatus])
 
   const handleChangeTargetWords = useCallback((w: number) => {
     setTargetWords(w)
@@ -239,7 +271,7 @@ export function App() {
       setSaving(true)
       try {
         const updated = await postBook<BookState>({
-          op: 'save',
+          op: 'save', bookId: book.bookId,
           n: book.number,
           body: bodyToSave,
           facts: factsToSave,
@@ -344,6 +376,22 @@ export function App() {
     return (book?.profiles || []).find((p) => p.name === name)?.revision
   }
 
+  async function previewReferences(mode: string, instruction: string) {
+    if (!book) return null
+    setBusy(true)
+    try {
+      const { hits, stamp } = await postBook<{ hits: Hit[]; stamp: string }>({ op: 'knowledge_preview',
+        mode, instruction, body, perspective, bookId: book.bookId })
+      if (!hits.length) return { referenceStamp: stamp }
+      const use = await new Promise<boolean | null>(resolve => setReference({ hits, choose: resolve }))
+      setReference(null)
+      return use === null ? null : use ? { referenceStamp: stamp } : { skipReferences: true }
+    } catch (err) {
+      showToast((err as Error).message, true)
+      return null
+    } finally { setBusy(false) }
+  }
+
   async function handleContinue(instruction: string, words = targetWords) {
     if (!book) return
     if (!selectedModel) {
@@ -353,6 +401,9 @@ export function App() {
     }
     const { title: existingTitle, content: existingContent } = splitChapterHeading(body)
     const needTitle = !existingTitle && !existingContent.trim()
+    instruction ||= '顺着当前场景和人物状态自然推进剧情，保持具体动作与细节。'
+    const choice = await previewReferences('续写', instruction)
+    if (!choice) return
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setBusy(true)
@@ -370,7 +421,7 @@ export function App() {
       let acc = ''
       await streamWrite(
         {
-          op: 'write',
+          op: 'write', revision: book.revision,
           stream: true,
           n: book.number,
           model: selectedModel,
@@ -378,7 +429,7 @@ export function App() {
           mode: '续写',
           body,
           selection: '',
-          instruction: instruction || '顺着当前场景和人物状态自然推进剧情，保持具体动作与细节。',
+          instruction, bookId: book.bookId, ...choice,
           targetWords: words,
           needTitle,
           budget,
@@ -417,6 +468,9 @@ export function App() {
       showToast('请先添加一个写作模型', true)
       return
     }
+    instruction ||= '保留核心事件与人物设定，优化节奏、动作细节与对白张力，完整重写本章。'
+    const choice = await previewReferences('重写', instruction)
+    if (!choice) return
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setBusy(true)
@@ -434,7 +488,7 @@ export function App() {
       let acc = ''
       await streamWrite(
         {
-          op: 'write',
+          op: 'write', revision: book.revision,
           stream: true,
           n: book.number,
           model: selectedModel,
@@ -442,7 +496,7 @@ export function App() {
           mode: '重写',
           body,
           selection: '',
-          instruction: instruction || '保留核心事件与人物设定，优化节奏、动作细节与对白张力，完整重写本章。',
+          instruction, bookId: book.bookId, ...choice,
           targetWords: words,
           budget,
           place: String(facts.地点 || ''),
@@ -499,7 +553,7 @@ export function App() {
       let acc = ''
       await streamWrite(
         {
-          op: 'write',
+          op: 'write', revision: book.revision,
           stream: true,
           n: book.number,
           model: selectedModel,
@@ -554,18 +608,27 @@ export function App() {
 
   async function handleImportTxt(text: string, filename: string) {
     if (!book) return
-    showToast(`正在按章切分导入「${filename}」…`)
+    if (busy || saving || pendingDiff) return showToast('请先完成当前编辑或保存任务', true)
+    if (dirty && !(book.revision === 0 && !body.trim()) && !(await saveChapter({ silent: true }))) return
     try {
-      const res = await postBook<{ imported: number; firstChapter: number; book: BookState }>({
-        op: 'import_txt',
-        n: book.number,
-        text,
-      })
-      applyBook(res.book)
-      showToast(`成功导入 ${res.imported} 章（从第 ${res.firstChapter} 章起）`)
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), true)
-    }
+      const { parts } = await postBook<{ parts: Part[] }>({ op: 'import_preview', bookId: book.bookId, text })
+      if (!parts.length) throw new Error('没有可导入的正文')
+      setImporting({ filename, parts })
+    } catch (err) { showToast((err as Error).message, true) }
+  }
+
+  const latestEditor = useRef({ book, dirty, busy, saving, pendingDiff })
+  latestEditor.current = { book, dirty, busy, saving, pendingDiff }
+  async function refreshBatch() {
+    if (!book) return
+    try {
+      const updated = await postBook<BookState>({ op: 'load', n: book.number, bookId: book.bookId })
+      const editor = latestEditor.current
+      if (editor.book?.bookId !== book.bookId) return
+      if (!editor.dirty && !editor.busy && !editor.saving && !editor.pendingDiff && editor.book === book
+          && updated.revision !== book.revision) applyBook(updated)
+      else if (editor.book === book) setBook({ ...book, chapters: updated.chapters })
+    } catch (err) { showToast((err as Error).message, true) }
   }
 
   async function handleHumanize(selection?: string, start?: number) {
@@ -591,7 +654,7 @@ export function App() {
         selection: boolean
         original: string
       }>({
-        op: 'humanize',
+        op: 'humanize', bookId: book.bookId, revision: book.revision,
         n: book.number,
         body,
         selection: selection || '',
@@ -653,9 +716,45 @@ export function App() {
     showToast(saved ? '已采纳并自动保存' : '已采纳到正文')
   }
 
+  async function openSavedPanel(panel: '阅读' | '连写') {
+    if (!book || busy || saving || pendingDiff) return showToast('请先完成当前编辑或保存任务', true)
+    if (dirty && !(book.revision === 0 && !body.trim()) && !(await saveChapter({ silent: true }))) return
+    if (panel === '阅读') setReaderOpen(true)
+    else setBatchOpen(true)
+  }
+
+  async function runChatAction(action: ChatAction) {
+    if (!book || busy || saving || pendingDiff || loading) return showToast('请先完成当前编辑或保存任务', true)
+    const { name, text } = action
+    if (Object.prototype.hasOwnProperty.call(tools, name)) {
+      setToolSection(tools[name as keyof typeof tools])
+      setToolboxOpen(true)
+      return
+    }
+    switch (name) {
+      case '大纲': case '规划大纲': case '卷纲拆章':
+        setShowLeft(true)
+        setOutlineRequest({ ...action })
+        return
+      case '阅读': case '连写': return openSavedPanel(name)
+      case '设定集': return setBibleOpen(true)
+      case '书架': return setShelfOpen(true)
+      case '模型设置': return setModelsOpen(true)
+      case '定位章节': {
+        const n = Number(text)
+        if (!book.chapters.some(ch => ch.n === n)) return showToast('目录中没有这一章', true)
+        return handleSelectChapter(n)
+      }
+      case '续写': return handleContinue(text)
+      case '重写': return handleRewriteChapter(text)
+      case '洗稿': return handleHumanize()
+    }
+  }
+
   function handleProfilesChanged(nextProfiles: ModelProfile[], nextModels: string[]) {
     setBook((prev) => (prev ? { ...prev, profiles: nextProfiles, models: nextModels } : prev))
     setSelectedModel((prev) => (prev && nextModels.includes(prev) ? prev : pickWriteModel(nextModels)))
+    setChatModel((prev) => (prev && nextModels.includes(prev) ? prev : pickChatModel(nextModels, pickWriteModel(nextModels))))
     setWashModel((prev) => (prev && nextModels.includes(prev) ? prev : pickWashModel(nextModels)))
   }
 
@@ -675,7 +774,7 @@ export function App() {
           open
           fullscreen
           initialShelf={needsBookShelf}
-          onBookLoaded={applyBook}
+          onBookLoaded={openBook}
           onToast={showToast}
         />
         {toast && (
@@ -826,7 +925,7 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => setToolboxOpen(true)}
+            onClick={() => { setToolSection('daily'); setToolboxOpen(true) }}
             className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
             style={{ borderColor: 'var(--border)', background: 'var(--bg-app)', color: 'var(--ink)' }}
             title="全书数据、记忆库、关系图、体检、素材库、推演审稿与批量导出"
@@ -891,6 +990,8 @@ export function App() {
             <>
               <Panel defaultSize={18} minSize={13} maxSize={32} id="left-sidebar" order={1}>
                 <LeftSidebar
+                  key={bookSession}
+                  bookId={book.bookId}
                   chapters={book.chapters}
                   volumes={book.volumes}
                   currentChapter={book.number}
@@ -898,8 +999,10 @@ export function App() {
                   onNewChapter={handleNewChapter}
                   onDeleteChapter={handleDeleteChapter}
                   onImportTxt={handleImportTxt}
-                  onOpenReader={() => setReaderOpen(true)}
-                  onOpenBatchWrite={() => setBatchOpen(true)}
+                  outlineRequest={outlineRequest}
+                  onOutlineHandled={() => setOutlineRequest(null)}
+                  onOpenReader={() => void openSavedPanel('阅读')}
+                  onOpenBatchWrite={() => void openSavedPanel('连写')}
                   onExportChapter={handleExportChapter}
                   models={book.models}
                   selectedModel={selectedModel}
@@ -950,6 +1053,7 @@ export function App() {
               <PanelResizeHandle className="resize-handle" />
               <Panel defaultSize={26} minSize={19} maxSize={42} id="right-dock" order={3}>
                 <RightDock
+                  key={bookSession}
                   tab={dockTab}
                   onTabChange={setDockTab}
                   book={book}
@@ -959,14 +1063,10 @@ export function App() {
                   models={book.models}
                   selectedModel={selectedModel}
                   chatModel={chatModel}
-                  onSelectChatModel={(m) => {
-                    setChatModel(m)
-                    try {
-                      window.localStorage.setItem('ai-novel-writer-chat-model', m)
-                    } catch {
-                      // ignore
-                    }
-                  }}
+                  onSelectChatModel={setChatModel}
+                  onChatAction={runChatAction}
+                  onChatEnd={() => void refreshLocalStatus(book.number)}
+                  actionBlocked={busy || saving || loading || !!pendingDiff}
                   washModel={washModel}
                   onSelectWashModel={setWashModel}
                   typoModel={typoModel}
@@ -980,7 +1080,6 @@ export function App() {
                   autoSwap={autoSwap}
                   busy={busy}
                   onRunHumanize={() => handleHumanize()}
-                  onContinueWithIdea={(idea) => void handleContinue(idea, targetWords)}
                   searchQuery={searchQuery}
                   onSearchQueryChange={setSearchQuery}
                   onSelectChapter={handleSelectChapter}
@@ -1006,7 +1105,9 @@ export function App() {
 
       {/* Full-Book Data & Studio Toolbox Modal */}
       <StudioToolboxModal
+        key={bookSession}
         open={toolboxOpen}
+        initialSection={toolSection}
         book={book}
         body={body}
         facts={facts}
@@ -1033,12 +1134,17 @@ export function App() {
         open={shelfOpen}
         dirty={dirty}
         onClose={() => setShelfOpen(false)}
-        onBookLoaded={applyBook}
+        onBookLoaded={openBook}
         onToast={showToast}
       />
 
       {/* Continuous Full-Book Reader Modal */}
       <ChapterReaderModal
+        key={bookSession}
+        bookId={book.bookId}
+        model={selectedModel}
+        profileRevision={getProfileRev(selectedModel)}
+        autoSwap={autoSwap}
         open={readerOpen}
         currentChapter={book.number}
         onClose={() => setReaderOpen(false)}
@@ -1048,6 +1154,8 @@ export function App() {
 
       {/* Editable Story Bible Modal */}
       <StoryBibleModal
+        key={bookSession}
+        bookId={book.bookId}
         open={bibleOpen}
         bookTitle={book.title}
         currentChapter={book.number}
@@ -1060,21 +1168,28 @@ export function App() {
 
       {/* Outline Batch Auto-Write Modal */}
       <BatchWriteModal
+        key={bookSession}
         open={batchOpen}
         book={book}
-        chapters={book.chapters}
         selectedModel={selectedModel}
         washModel={washModel}
         typoModel={typoModel}
-        profileRevision={getProfileRev(selectedModel)}
-        washProfileRevision={getProfileRev(washModel)}
-        typoProfileRevision={typoModel ? getProfileRev(typoModel) : undefined}
         naturalStyle={naturalStyle}
         autoSwap={autoSwap}
         onClose={() => setBatchOpen(false)}
-        onReloadChapter={loadChapter}
+        onFinished={refreshBatch}
         onToast={showToast}
       />
+      {importing && <BookImport filename={importing.filename} initial={importing.parts} book={book} model={selectedModel}
+        autoSwap={autoSwap} onToast={showToast} onImported={applyBook} onClose={() => setImporting(null)} />}
+      {reference && <div className="work-shade"><div role="dialog" aria-label="写前引用" className="work-dialog work-tools" style={{ height: 'min(540px, 85vh)' }}>
+        <header><b>本次写作将引用 {reference.hits.length} 段资料</b>　<small>接收模型为 {selectedModel}</small></header>
+        <div className="work-body"><Hits hits={reference.hits} /></div>
+        <footer className="work-bar"><button onClick={() => reference.choose(null)}>取消生成</button>
+          <div className="work-bar"><button onClick={() => reference.choose(false)}>本次跳过资料</button>
+            <button className="primary" onClick={() => reference.choose(true)}>引用并生成</button></div>
+        </footer>
+      </div></div>}
 
       {/* Toast */}
       {toast && (

@@ -2,7 +2,34 @@ import { useEffect, useState } from 'react'
 import { X, BookOpen, Loader2, Pencil, Type } from 'lucide-react'
 import { postBook, splitChapterHeading } from '../api'
 
+type Mark = { kind: '伏笔' | '剧情事件' | '人物记忆'; quote: string; note: string }
+interface Analysis { marks: Mark[]; stale: boolean }
+interface Chapter { n: number; revision: number; body: string; analysis?: Analysis }
+const tones = { 伏笔: 'warn', 剧情事件: 'accent', 人物记忆: 'ok' }
+
+function Paragraph({ text, marks }: { text: string; marks: Mark[] }) {
+  const [selected, setSelected] = useState<Mark | null>(null)
+  const parts = marks.map(m => ({ ...m, start: text.indexOf(m.quote) })).filter(m => m.start >= 0).sort((a, b) => a.start - b.start)
+  if (!parts.length) return <p style={{ textIndent: '2em' }}>{text}</p>
+  const points = [...new Set([0, text.length, ...parts.flatMap(m => [m.start, m.start + m.quote.length])])].sort((a,b) => a-b)
+  const show = (m: Mark) => setSelected(selected?.quote === m.quote && selected?.kind === m.kind ? null : m)
+  return <div>
+    <p style={{ textIndent: '2em' }}>{points.slice(0,-1).map((start,i) => {
+      const m = parts.find(p => p.start <= start && start < p.start + p.quote.length)
+      const s = text.slice(start, points[i+1])
+      return m ? <button type="button" key={i} onClick={() => show(m)} title={m.kind + '，查看依据'}
+        className="inline cursor-pointer rounded text-left" style={{ background: 'var(--' + tones[m.kind] + '-soft)', color: 'inherit', textIndent: 0 }}>{s}</button> : s
+    })}</p>
+    <div className="work-bar mt-1">{parts.map((m,i) => <button type="button" key={i} className="cursor-pointer text-xs" style={{ color: 'var(--' + tones[m.kind] + ')' }} onClick={() => show(m)}>{m.kind}</button>)}</div>
+    {selected && <aside className="work-card mt-2 text-sm"><b>{selected.kind}</b><p>{selected.note}</p><small>原文依据　{selected.quote}</small></aside>}
+  </div>
+}
+
 interface ChapterReaderModalProps {
+  bookId: string
+  model: string
+  profileRevision?: string
+  autoSwap: boolean
   open: boolean
   currentChapter: number
   onClose: () => void
@@ -11,7 +38,7 @@ interface ChapterReaderModalProps {
 }
 
 export function ChapterReaderModal({
-  open,
+  open, bookId, model, profileRevision, autoSwap,
   currentChapter,
   onClose,
   onEditChapter,
@@ -19,14 +46,15 @@ export function ChapterReaderModal({
 }: ChapterReaderModalProps) {
   const [loading, setLoading] = useState(false)
   const [title, setTitle] = useState('')
-  const [chapters, setChapters] = useState<Array<{ n: number; body: string }>>([])
+  const [chapters, setChapters] = useState<Chapter[]>([])
+  const [analyzing, setAnalyzing] = useState<number | null>(null)
   const [fontSize, setFontSize] = useState<15 | 17 | 20>(17)
 
   useEffect(() => {
     if (!open) return
     let active = true
     setLoading(true)
-    postBook<{ title: string; chapters: Array<{ n: number; body: string }> }>({ op: 'read_all' })
+    postBook<{ title: string; chapters: Chapter[] }>({ op: 'read_all', bookId })
       .then((res) => {
         if (!active) return
         setTitle(res.title || '')
@@ -39,9 +67,19 @@ export function ChapterReaderModal({
     return () => {
       active = false
     }
-  }, [open])
+  }, [open, bookId])
 
   if (!open) return null
+
+  async function analyze(ch: Chapter) {
+    setAnalyzing(ch.n)
+    try {
+      const analysis = await postBook<Analysis>({ op: 'plot_analyze', bookId, model, profileRevision, autoSwap, n: ch.n, revision: ch.revision })
+      setChapters(rows => rows.map(r => r.n === ch.n && r.revision === ch.revision ? { ...r, analysis } : r))
+      onToast('已标记 ' + analysis.marks.length + ' 处剧情依据')
+    } catch (err) { onToast((err as Error).message, true) }
+    finally { setAnalyzing(null) }
+  }
 
   function scrollToChapter(n: number) {
     const el = document.getElementById(`reader-ch-${n}`)
@@ -180,7 +218,15 @@ export function ChapterReaderModal({
                         编辑本章
                       </button>
                     </div>
+                    <div className="work-bar text-xs">
+                      <button className="work-action" disabled={!!analyzing || !model} onClick={() => analyze(ch)}>
+                        {analyzing === ch.n ? '正在分析…' : ch.analysis ? '重新分析' : '分析本章剧情'}</button>
+                      <span style={{ color: ch.analysis?.stale ? 'var(--warn)' : 'var(--ink-muted)' }}>
+                        {ch.analysis?.stale ? '正文已修改，请重新分析' : ch.analysis ? '共 ' + ch.analysis.marks.length + ' 处标记，点击查看依据' : model ? '由 ' + model + ' 标记伏笔、剧情事件和人物记忆' : '请先设置写作模型'}
+                      </span>
+                    </div>
                     <div
+                      key={JSON.stringify(ch.analysis?.marks)}
                       className="space-y-4 leading-[1.95]"
                       style={{
                         fontSize: `${fontSize}px`,
@@ -188,9 +234,7 @@ export function ChapterReaderModal({
                       }}
                     >
                       {paragraphs.map((para, i) => (
-                        <p key={i} style={{ textIndent: '2em' }}>
-                          {para.trim()}
-                        </p>
+                        <Paragraph key={i} text={para.trim()} marks={ch.analysis?.marks ?? []} />
                       ))}
                     </div>
                   </article>

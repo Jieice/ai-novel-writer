@@ -45,35 +45,27 @@ export async function streamWrite(
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
   let fullText = ''
-  while (true) {
-    const { value, done } = await reader.read()
-    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
-    let nl = buffer.indexOf('\n')
-    while (nl !== -1) {
-      const line = buffer.slice(0, nl).trim()
-      buffer = buffer.slice(nl + 1)
-      if (line) {
-        const evt = JSON.parse(line) as { text?: string; error?: string; done?: boolean }
-        if (evt.text) {
-          fullText += evt.text
-          onChunk(evt.text)
-        }
-        if (evt.error) {
-          throw new Error(evt.error)
-        }
-      }
-      nl = buffer.indexOf('\n')
-    }
-    if (done) break
-  }
-  if (buffer.trim()) {
-    const evt = JSON.parse(buffer.trim()) as { text?: string; error?: string }
+  let completed = false
+  function consume(line: string) {
+    if (!line.trim()) return
+    const evt = JSON.parse(line) as { text?: string; error?: string; done?: boolean }
+    if (evt.error) throw new Error(evt.error)
     if (evt.text) {
       fullText += evt.text
       onChunk(evt.text)
     }
-    if (evt.error) throw new Error(evt.error)
+    if (evt.done === true) completed = true
   }
+  while (true) {
+    const { value, done } = await reader.read()
+    buffer += decoder.decode(value, { stream: !done })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+    lines.forEach(consume)
+    if (done) break
+  }
+  consume(buffer)
+  if (!completed) throw new Error('生成中断，未收到完整回复')
   return fullText
 }
 

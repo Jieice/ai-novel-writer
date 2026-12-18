@@ -21,6 +21,11 @@ class ExampleModel(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.server.calls.append((self.path, self.headers.get('Authorization'), request))
         self.send_response(self.server.code)
+        if hasattr(self.server, 'events'):
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            self.wfile.write(self.server.events)
+            return
         self.end_headers()
         reply = dict(message=dict(content=self.server.text), finish_reason=self.server.reason)
         self.wfile.write(json.dumps(dict(choices=[reply], usage=getattr(self.server, 'usage', None))).encode())
@@ -59,6 +64,18 @@ class ProfilesTest(unittest.TestCase):
                       {'Content-Type': 'application/json', 'Origin': self.url})
         with urlopen(req, timeout=5) as response:
             return json.load(response)
+
+    def test_stream_requires_completion_before_accepting_partial_text(self):
+        profile = ai.profile(self.fields)
+        prefix = b'data: {"choices":[{"delta":{"content":"abc"}}]}\n\n'
+        packet = {'模式': '重写', '章号': 1, '写前记忆': {}, '正文': '', '要求': ''}
+        for end in [b'', b'data: {"error":{"message":"oops"}}\n\ndata: [DONE]\n\n']:
+            self.model.events = prefix + end
+            with self.assertRaises(ValueError):
+                list(ai.stream_complete(profile, packet, 5))
+        for end in [b'data: [DONE]\n\n', b'data: {"choices":[{"finish_reason":"stop"}]}\n\n']:
+            self.model.events = prefix + end
+            self.assertEqual(list(ai.stream_complete(profile, packet, 5)), ['abc'])
 
     def write(self, rev):
         return self.post('write', n=1, body='未保存的草稿。', mode='续写', model='本机', profileRevision=rev)

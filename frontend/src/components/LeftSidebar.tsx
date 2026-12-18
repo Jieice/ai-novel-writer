@@ -1,10 +1,14 @@
-import { useMemo, useRef, useState } from 'react'
+import type { ChatAction } from '../chatActions'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, FileText, Plus, Search, Download, Upload, Trash2, BookOpenText } from 'lucide-react'
 import type { ChapterItem, VolumeItem } from '../types'
 import { chapterDisplayTitle } from '../api'
 import { OutlineView } from './OutlineView'
 
 interface LeftSidebarProps {
+  outlineRequest: ChatAction | null
+  onOutlineHandled: () => void
+  bookId: string
   chapters: ChapterItem[]
   volumes: VolumeItem[]
   currentChapter: number
@@ -23,6 +27,8 @@ interface LeftSidebarProps {
 }
 
 export function LeftSidebar({
+  outlineRequest, onOutlineHandled,
+  bookId,
   chapters,
   volumes,
   currentChapter,
@@ -40,6 +46,7 @@ export function LeftSidebar({
   onToast,
 }: LeftSidebarProps) {
   const [tab, setTab] = useState<'chapters' | 'outline'>('chapters')
+  useEffect(() => { if (outlineRequest) setTab('outline') }, [outlineRequest])
   const [filter, setFilter] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -62,21 +69,16 @@ export function LeftSidebar({
     [chapters],
   )
 
-  function handleFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      const content = typeof reader.result === 'string' ? reader.result : ''
-      if (!content.trim()) {
-        onToast('所选文件内容为空', true)
-        return
-      }
+    try {
+      const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+      if (!content.trim()) return onToast('所选文件内容为空', true)
+      if (content.includes('\0')) return onToast('请将文件另存为 UTF-8 文本后再导入', true)
       onImportTxt(content, file.name)
-    }
-    reader.onerror = () => onToast('读取文件失败，请确认为 UTF-8 TXT/MD 文件', true)
-    reader.readAsText(file, 'utf-8')
+    } catch { onToast('读取文件失败，请确认为 UTF-8 TXT/MD 文件', true) }
   }
 
   return (
@@ -88,7 +90,7 @@ export function LeftSidebar({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".txt,.md,text/plain,text/markdown"
+        accept=".txt,.md,.markdown,text/plain,text/markdown"
         className="hidden"
         onChange={handleFilePicked}
       />
@@ -145,7 +147,7 @@ export function LeftSidebar({
               onClick={() => fileInputRef.current?.click()}
               className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border cursor-pointer transition-opacity hover:opacity-85"
               style={{ background: 'var(--bg-app)', borderColor: 'var(--border)', color: 'var(--ink-muted)' }}
-              title="导入 TXT / MD 小说（自动按章切分入库）"
+              title="导入 TXT / MD 小说（预览切分与拆书）"
             >
               <Upload className="h-3.5 w-3.5" />
             </button>
@@ -254,6 +256,10 @@ export function LeftSidebar({
         </>
       ) : (
         <OutlineView
+          request={outlineRequest}
+          onHandled={onOutlineHandled}
+          bookId={bookId}
+          latest={chapters.at(-1)?.n ?? 0}
           currentChapter={currentChapter}
           models={models}
           selectedModel={selectedModel}

@@ -42,6 +42,8 @@ def strip_thinking(text):
     cleaned = _THINK_RE.sub('', text)
     if '</think>' in cleaned:
         cleaned = cleaned.split('</think>', 1)[1]
+    if not cleaned.strip() or '<think>' in cleaned:
+        raise ValueError('模型未返回完整段落，已中止处理以保留原文')
     return cleaned.strip()
 
 
@@ -59,9 +61,9 @@ def split_chunks(text, limit=CHUNK_LIMIT):
             if current:
                 chunks.append('\n\n'.join(current))
                 current, size = [], 0
-            sentences = [s for s in re.split(r'(?<=[。！？!?][”」"]?)', para) if s]
+            sentences = [s for s in re.split(r'(?<=[。！？!?])(?=[^”」"])|(?<=[。！？!?][”」"])', para) if s]
             buf = ''
-            for sent in sentences:
+            for sent in (part[i:i+limit] for part in sentences for i in range(0, len(part), limit)):
                 if buf and len(buf) + len(sent) > limit:
                     chunks.append(buf)
                     buf = sent
@@ -93,7 +95,17 @@ def _pick_profile(models, name, revision, label):
     return item
 
 
-def run(root, data, models, timeout):
+def proofread(parts, profile, timeout, auto_swap):
+    if auto_swap:
+        local_runner.ensure_for_url(profile.url, timeout=120)
+    fixed = []
+    for washed in parts:
+        packet = dict(模式='错字校对', 指令=TYPO_SYSTEM, 洗稿=washed)
+        fixed.append(strip_thinking(ai.complete(profile, packet, max(int(timeout), 300))))
+    return fixed
+
+
+def run(root, data, models, timeout, *, batch=False):
     body = data.get('body', '')
     selection = data.get('selection', '')
     if not isinstance(body, str) or not isinstance(selection, str):
@@ -125,17 +137,11 @@ def run(root, data, models, timeout):
     for chunk in chunks:
         packet = dict(模式='去AI味洗稿', 指令=HUMANIZE_SYSTEM, 正文=wrap_input(chunk))
         out = ai.complete(wash_profile, packet, call_timeout, extra=extra)
-        washed_parts.append(strip_thinking(out))
-    result_parts = washed_parts
-    if typo_profile is not None:
-        if auto_swap:
-            local_runner.ensure_for_url(typo_profile.url, timeout=120)
-        fixed_parts = []
-        for washed in washed_parts:
-            packet = dict(模式='错字校对', 指令=TYPO_SYSTEM, 洗稿=washed)
-            fixed = ai.complete(typo_profile, packet, call_timeout)
-            fixed_parts.append(strip_thinking(fixed))
-        result_parts = fixed_parts
+        washed = strip_thinking(out)
+        if batch and len(washed) > 2 * len(chunk):
+            raise ValueError('洗稿段落超过原文两倍，已停止自动替换，请核对后重试')
+        washed_parts.append(washed)
+    result_parts = proofread(washed_parts, typo_profile, call_timeout, auto_swap) if typo_profile else washed_parts
     final_text = '\n\n'.join(part for part in result_parts if part)
     if not final_text.strip():
         raise ValueError('洗稿模型未返回正文，请检查模型服务')

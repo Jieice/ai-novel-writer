@@ -19,9 +19,12 @@ import {
   AlertTriangle,
   ArrowUpRight,
   FilePlus2,
+  Library, TextQuote, BookOpen,
 } from 'lucide-react'
 import type { BookState, VolumeItem } from '../types'
-import { postBook } from '../api'
+import { Knowledge, Prompts } from './WritingTools'
+import { ExtractPanel } from './BookImport'
+import { postBook, splitChapterHeading } from '../api'
 
 export type ToolboxSection =
   | 'daily'
@@ -33,6 +36,9 @@ export type ToolboxSection =
   | 'materials'
   | 'ai_lab'
   | 'volumes'
+  | 'knowledge'
+  | 'prompts'
+  | 'extract'
 
 interface StudioToolboxModalProps {
   open: boolean
@@ -60,6 +66,9 @@ const NAV_ITEMS: Array<{ key: ToolboxSection; label: string; desc: string; icon:
   { key: 'relations', label: '关系与时间轴', desc: 'SVG 人物网与章节时间线', icon: Network },
   { key: 'craft', label: '深度写作体检', desc: 'AI 味套话、重复与 OOC', icon: Stethoscope },
   { key: 'audit', label: '审查与改稿影响', desc: '跨线冲突与下游连锁', icon: ShieldAlert },
+  { key: 'knowledge', label: '项目知识库', desc: '参考资料与写作引用', icon: Library },
+  { key: 'prompts', label: '提示词管理', desc: '按任务编辑和导入导出', icon: TextQuote },
+  { key: 'extract', label: 'AI 拆书', desc: '从已存章节提取设定', icon: BookOpen },
   { key: 'materials', label: '素材库与草稿箱', desc: '灵感对白收集与暂存稿', icon: NotebookPen },
   { key: 'ai_lab', label: '推演与 AI 审稿', desc: '三路线推演与编辑审稿', icon: Compass },
   { key: 'volumes', label: '分卷与批量导出', desc: '卷名分组与整书导出 TXT', icon: FolderArchive },
@@ -543,6 +552,7 @@ export function StudioToolboxModal({
             </div>
             <button
               type="button"
+              aria-label="关闭全书数据"
               onClick={onClose}
               className="rounded-lg p-1.5 cursor-pointer hover:opacity-75"
               style={{ color: 'var(--ink-muted)' }}
@@ -559,6 +569,10 @@ export function StudioToolboxModal({
               </div>
             )}
 
+            {section === 'knowledge' && <Knowledge bookId={book.bookId} onToast={onToast} />}
+            {section === 'prompts' && <Prompts bookId={book.bookId} onToast={onToast} />}
+            {section === 'extract' && <ExtractPanel book={book} model={selectedModel} autoSwap={autoSwap} onToast={onToast}
+              sources={book.chapters.map(c => ({ n: c.n, title: splitChapterHeading(c.heading).title }))} />}
             {/* 1. DAILY STATS */}
             {section === 'daily' && dailyData && (
               <>

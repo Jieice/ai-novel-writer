@@ -93,3 +93,19 @@ def manage(root, data):
                    ON CONFLICT(scope,id) DO UPDATE SET rev=excluded.rev,value=excluded.value''',
                    (scope, key, rev+1, json.dumps(item, ensure_ascii=False)))
         return dict(id=key, rev=rev+1)
+
+
+def fetch(db, scope, key='current'):
+    ensure_table(db)
+    row = db.execute('SELECT rev,value FROM notebook WHERE scope=? AND id=?', (scope, key)).fetchone()
+    return (row['rev'], json.loads(row['value'])) if row else (0, None)
+
+
+def store(db, scope, value, rev, key='current'):
+    current, _ = fetch(db, scope, key)
+    if type(rev) is not int or current != rev:
+        raise ValueError('记录已在其他窗口更新，请重新打开核对')
+    db.execute('''INSERT INTO notebook(scope,id,rev,value) VALUES(?,?,?,?)
+               ON CONFLICT(scope,id) DO UPDATE SET rev=excluded.rev,value=excluded.value''',
+               (scope, key, rev + 1, json.dumps(value, ensure_ascii=False)))
+    return rev + 1

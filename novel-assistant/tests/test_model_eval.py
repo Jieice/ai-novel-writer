@@ -95,8 +95,8 @@ class ModelEvalTest(unittest.TestCase):
 
         ai_server = HTTPServer(('127.0.0.1', 0), MockAI)
         Thread(target=ai_server.serve_forever, daemon=True).start()
-        self.addCleanup(ai_server.shutdown)
         self.addCleanup(ai_server.server_close)
+        self.addCleanup(ai_server.shutdown)
         endpoint = f'http://127.0.0.1:{ai_server.server_port}/v1'
 
         local_script = self.root.parent / 'local_writer.py'
@@ -113,8 +113,8 @@ class ModelEvalTest(unittest.TestCase):
             model_api.store_profile('乙模型', p2)
             server = studio.create_server(self.root, models={'本地模型': [sys.executable, str(local_script)]})
             Thread(target=server.serve_forever, daemon=True).start()
-            self.addCleanup(server.shutdown)
             self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
 
             loaded = self.post(server, dict(op='load', n=1))
             profiles = {p['name']: p for p in loaded['profiles']}

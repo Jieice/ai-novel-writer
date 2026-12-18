@@ -41,6 +41,13 @@ credentials/
 
 # 本机作品、旧资料、个人配置
 /books/
+.ai-novel-writer/
+local_slots.json
+gpu_budget.json
+profiles.db*
+slang.db*
+*.gguf
+*.safetensors
 /山村小神医/
 /01_参考小说库/
 /03_写作教程/

@@ -92,7 +92,8 @@ def _build_messages(packet):
             if content:
                 msgs.append(dict(role=role, content=content))
         return msgs
-    if packet['模式'] in ('协作审稿', '剧情推演', '人物模拟', '规则推演', '记忆压缩', '设定生成'):
+    if packet['模式'] in ('协作审稿', '剧情推演', '人物模拟', '规则推演', '记忆压缩', '设定生成',
+                        '卷纲拆章', '拆书提取', '剧情分析'):
         return [dict(role='system', content=packet['指令']),
                 dict(role='user', content=json.dumps(packet['材料'], ensure_ascii=False))]
     if packet['模式'] == '大纲规划':
@@ -246,6 +247,7 @@ def stream_complete(item, packet, timeout, *, extra=None):
 
                 full = []
                 finish_reason = None
+                done = False
                 while True:
                     raw_line = response.readline(1024 * 1024)
                     if not raw_line:
@@ -257,13 +259,23 @@ def stream_complete(item, packet, timeout, *, extra=None):
                         continue
                     body = line[5:].strip()
                     if body == '[DONE]':
+                        done = True
                         break
                     try:
                         chunk = json.loads(body)
-                        choice = chunk['choices'][0]
-                    except (LookupError, TypeError, ValueError):
+                    except ValueError:
+                        raise ValueError('模型流式回复格式错误，已中止生成') from None
+                    if not isinstance(chunk, dict) or chunk.get('error'):
+                        raise ValueError('模型在生成过程中报错，已中止生成')
+                    choices = chunk.get('choices')
+                    if not choices:
                         continue
+                    if not isinstance(choices, list) or not isinstance(choices[0], dict):
+                        raise ValueError('模型返回的流式选项格式错误')
+                    choice = choices[0]
                     delta = choice.get('delta') or {}
+                    if not isinstance(delta, dict):
+                        raise ValueError('模型返回的流式正文格式错误')
                     piece = delta.get('content')
                     if isinstance(piece, str) and piece:
                         full.append(piece)
@@ -274,6 +286,8 @@ def stream_complete(item, packet, timeout, *, extra=None):
                 combined = ''.join(full)
                 if not combined.strip():
                     raise ValueError('模型未返回正文，请检查模型 ID 和输出上限')
+                if not done and not finish_reason:
+                    raise ValueError('模型连接中断，未收到生成完成标记')
                 if finish_reason not in (None, 'stop'):
                     raise ValueError('生成未完成，请调整输出上限或检查服务限制')
                 if packet and packet['模式'] == '续写' and packet['正文'].rstrip().endswith(combined.strip()):

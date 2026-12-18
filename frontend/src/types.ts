@@ -44,6 +44,8 @@ export interface ClueReminder {
 }
 
 export interface BookState {
+  defaultChatModel?: string
+  bookId: string
   title: string
   year: number | null
   theme: ThemeMode
@@ -142,6 +144,11 @@ export interface LocalStatus {
   activeSlotId: string | null
   startingSlotId?: string | null
   switching: boolean
+  phase?: string
+  elapsed?: number
+  task?: string | null
+  queued?: number
+  minFreeMiB?: Record<string, number>
   lastError: string
   gpu: {
     name: string

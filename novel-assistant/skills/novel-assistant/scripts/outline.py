@@ -50,7 +50,7 @@ def save(root, data):
     return dict(base=revision(after))
 
 
-def generate(data, models, timeout):
+def generate(data, models, timeout, prompt=PROMPT):
     model = models.get(data['model'])
     if model is None:
         raise ValueError('请先在模型设置中添加模型')
@@ -61,7 +61,7 @@ def generate(data, models, timeout):
                   参考大纲=data.get('reference', ''))
     if not all(isinstance(v, str) for v in fields.values()) or not fields['创意'].strip():
         raise ValueError('请写下故事创意或需要扩展的情节')
-    packet = dict(模式='大纲规划', 指令=PROMPT, 规划=fields)
+    packet = dict(模式='大纲规划', 指令=prompt, 规划=fields)
     if isinstance(model, model_api.Profile):
         if data.get('profileRevision') != model.revision:
             raise ValueError('模型配置已变化，请重新打开模型设置')
